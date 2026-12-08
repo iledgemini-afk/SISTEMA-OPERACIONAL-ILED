@@ -6507,7 +6507,7 @@ var DL_CATS=[
  ['TUTORIAL','TUTORIAL / PROCEDIMENTO','#c9cdd5'],
  ['LOGO','LOGO / MARCA','#ff2d55'],
  ['OUTROS','OUTROS','#8b93a3']]
-var DL_VERSAO_UNICA={'RCG':1,'CONFIG. DE TELA':1,'FIRMWARE':1,'CALIBRAÇÃO':1,'DATASHEET':1}   // ao subir uma nova, a anterior vira "versão antiga"
+var DL_MAX_TIPO=5   // até 5 arquivos guardados por tipo (RCG, firmware…) em cada equipamento; ao subir, você escolhe ADICIONAR ou SUBSTITUIR
 var DL_GRUPOS=['GERAL','PAINEL','FIXA','PROCESSADORA','SEND CARD','RECEIVING CARD','NOTEBOOK','SERVIDOR','ESTRUTURA','ENERGIA','OUTROS']
 var DL_GNOME={VEICULO:'VEÍCULO',GERAL:'SOFTWARES, MÍDIAS E GERAIS',PAINEL:'PAINÉIS DE LED',FIXA:'PAINÉIS DE INSTALAÇÃO FIXA',PROCESSADORA:'PROCESSADORAS',
   'SEND CARD':'SEND CARDS / CONVERSORES','RECEIVING CARD':'RECEIVING CARDS',NOTEBOOK:'NOTEBOOKS',SERVIDOR:'SERVIDORES',ESTRUTURA:'ESTRUTURA',ENERGIA:'ENERGIA (MAIN POWER)',OUTROS:'OUTROS'}
@@ -6833,13 +6833,28 @@ function dlFormArq(a,eqSel){ var c=a?a.categoria:(DLV.cat||'RCG')
         '<div><label class="mini">OU LINK (GOOGLE DRIVE, SITE DO FABRICANTE…)</label><input id="dla_link" placeholder="https://…"></div></div>'+
         '<div class="mini" id="dla_info" style="margin-top:4px;opacity:.75">ARQUIVOS MAIORES QUE 50 MB (EX.: PACOTES DE FIRMWARE DE PROCESSADORA): SUBA NO GOOGLE DRIVE E COLE O LINK.</div>')+
     '<div style="margin-top:10px'+(DLA.volta==='logos'?';display:none':'')+'"><label class="mini">VALE PARA QUAIS EQUIPAMENTOS? (NENHUM = GERAL)</label><input placeholder="FILTRAR EQUIPAMENTOS…" oninput="__crud.dlEqFiltra(this.value)" style="margin-bottom:4px">'+
-      '<div id="dla_eqs" style="max-height:220px;overflow:auto;border:1px solid var(--glass-bd);border-radius:10px;padding:6px 10px">'+dlEquipChecks(eqSel)+'</div></div>'+
+      '<div id="dla_eqs" onchange="__crud.dlCatMuda()" style="max-height:220px;overflow:auto;border:1px solid var(--glass-bd);border-radius:10px;padding:6px 10px">'+dlEquipChecks(eqSel)+'</div></div>'+
+    '<div id="dla_modo" style="margin-top:10px"></div>'+
     '<div class="mini" id="dla_aviso" style="margin-top:6px;color:var(--amber)"></div>'+
     '<div class="row" style="gap:8px;justify-content:flex-end;margin-top:12px"><button class="btn g" onclick="__crud.dlFecha()">CANCELAR</button><button class="btn p" id="dla_ok" onclick="__crud.dlArqGrava()">'+(a?'SALVAR':'ENVIAR')+'</button></div>' }
-__crud.dlNovoArq=function(k,pasta){ if(!dlGere(k)){ toast('Sem permissão para enviar',false); return } DLA={id:null,equip:(k&&k!=='geral')?[k]:[],arq:null,volta:k||null,pasta:pasta||null}; lalModal(dlFormArq(null,DLA.equip),760); if(k==='logos'){ var cs=document.getElementById('dla_cat'); if(cs) cs.value='LOGO' } __crud.dlCatMuda() }
+__crud.dlNovoArq=function(k,pasta){ if(!dlGere(k)){ toast('Sem permissão para enviar',false); return } DLA={id:null,equip:(k&&k!=='geral')?[k]:[],arq:null,volta:k||null,pasta:pasta||null,modo:'add'}; lalModal(dlFormArq(null,DLA.equip),760); if(k==='logos'){ var cs=document.getElementById('dla_cat'); if(cs) cs.value='LOGO' } __crud.dlCatMuda() }
 __crud.dlEditArq=function(id){ var a=(DB.dla||[]).filter(function(x){ return x.id===id })[0]; if(!a) return; DLA={id:id,equip:(a.equip||[]).slice(),arq:null,volta:(DLE.k&&$('#mask').classList.contains('on'))?DLE.k:null,pasta:a.pasta_id||null}; lalModal(dlFormArq(a,DLA.equip),760) }
-__crud.dlCatMuda=function(){ var c=(document.getElementById('dla_cat')||{}).value, av=document.getElementById('dla_aviso'); if(!av) return
-  av.textContent=DL_VERSAO_UNICA[c]&&!DLA.id?'AO ENVIAR COMO "EM USO", O '+c+' ANTERIOR DESTES MESMOS EQUIPAMENTOS VIRA "VERSÃO ANTIGA" (CONTINUA GUARDADO).':'' }
+// ADICIONAR ou SUBSTITUIR: aparece quando o equipamento já tem arquivo deste tipo
+function dlEqsForm(){ var L=[].slice.call(document.querySelectorAll('#dla_eqs input:checked')).map(function(i){ return i.value }); if(DLA.volta&&DLA.volta!=='geral'&&DLA.volta!=='logos'&&L.indexOf(DLA.volta)<0&&/^[pxv]/.test(DLA.volta)) L.push(DLA.volta); return L.filter(function(k){ return k!=='geral'&&k!=='logos' }) }
+function dlMesmoTipo(cat,eqs){ return (DB.dla||[]).filter(function(a){ return a.categoria===cat && (a.equip||[]).some(function(k){ return eqs.indexOf(k)>=0 }) }).sort(function(a,b){ return String(b.criado_em||'').localeCompare(String(a.criado_em||'')) }) }
+function dlCheios(cat,eqs){ return eqs.filter(function(k){ return (DB.dla||[]).filter(function(a){ return a.categoria===cat && (a.equip||[]).indexOf(k)>=0 }).length>=DL_MAX_TIPO }) }
+__crud.dlCatMuda=function(){ var box=document.getElementById('dla_modo'); if(!box) return; if(DLA.id){ box.innerHTML=''; return }
+  var c=(document.getElementById('dla_cat')||{}).value, eqs=dlEqsForm(), ex=dlMesmoTipo(c,eqs), cheios=dlCheios(c,eqs)
+  if(!ex.length){ box.innerHTML=''; DLA.modo='add'; return }
+  if(cheios.length) DLA.modo='sub'; else if(DLA.modo!=='sub') DLA.modo='add'
+  var nomes=cheios.map(function(k){ var e=dlEquip(k); return e?e.nome:k })
+  box.innerHTML='<div style="border:1px solid var(--glass-bd);border-radius:10px;padding:10px 12px;background:rgba(255,255,255,.03)">'+
+    '<div class="mini" style="margin-bottom:6px">JÁ EXISTE'+(ex.length>1?'M':'')+' <b>'+ex.length+'</b> '+esc(c)+' NESTE'+(eqs.length>1?'S':'')+' EQUIPAMENTO'+(eqs.length>1?'S':'')+' (ATÉ '+DL_MAX_TIPO+' POR TIPO). O QUE FAZER COM ESTE NOVO?</div>'+
+    '<label class="mini" style="display:flex;gap:8px;align-items:center;padding:4px 0;cursor:pointer'+(cheios.length?';opacity:.45':'')+'"><input type="radio" name="dla_md" value="add" style="width:auto"'+(DLA.modo==='add'?' checked':'')+(cheios.length?' disabled':'')+' onchange="__crud.dlModo(this.value)"> ADICIONAR — FICA JUNTO COM OS QUE JÁ EXISTEM'+(cheios.length?' (LIMITE DE '+DL_MAX_TIPO+' ATINGIDO: '+esc(nomes.join(', '))+')':'')+'</label>'+
+    '<label class="mini" style="display:flex;gap:8px;align-items:center;padding:4px 0;cursor:pointer"><input type="radio" name="dla_md" value="sub" style="width:auto"'+(DLA.modo==='sub'?' checked':'')+' onchange="__crud.dlModo(this.value)"> SUBSTITUIR — O ESCOLHIDO ABAIXO SAI E O NOVO ENTRA NO LUGAR</label>'+
+    '<select id="dla_subst" style="margin-top:4px'+(DLA.modo==='sub'?'':';display:none')+'">'+ex.map(function(a){ return '<option value="'+a.id+'">'+esc(a.titulo)+(a.versao?' · '+esc(a.versao):'')+' · '+dbr(String(a.criado_em||'').slice(0,10))+(a.vigente===false?' · ANTIGA':'')+'</option>' }).join('')+'</select>'+
+    '</div>' }
+__crud.dlModo=function(m){ DLA.modo=m; var sl=document.getElementById('dla_subst'); if(sl) sl.style.display=m==='sub'?'':'none' }
 __crud.dlArqEscolhe=function(inp){ var f=inp.files&&inp.files[0]; DLA.arq=f||null; var info=document.getElementById('dla_info'); if(!f) return
   if(f.size>DL_MAX){ if(info){ info.innerHTML='<span style="color:var(--crit)">⚠ '+esc(f.name)+' TEM '+dlTam(f.size)+' — PASSA DE 50 MB. SUBA NO GOOGLE DRIVE E COLE O LINK.</span>' } DLA.arq=null; inp.value=''; return }
   if(info) info.textContent=f.name+' · '+dlTam(f.size)
@@ -6878,6 +6893,10 @@ __crud.dlArqGrava=async function(){ var v=function(id){ var e=document.getElemen
       try{ auditLog('editou','dl_arquivos',DLA.id,tit,cat) }catch(_a){}
       toast('Arquivo atualizado') }
     else { var f=DLA.arq; if(!f&&!link){ throw new Error('escolha um arquivo ou cole um link') }
+      var eqLim=eqs.filter(function(k){ return k!=='logos' }), velho=null
+      if(DLA.modo==='sub'&&dlMesmoTipo(cat,eqLim).length){ var sid=+((document.getElementById('dla_subst')||{}).value||0); velho=(DB.dla||[]).filter(function(a){ return a.id===sid })[0]||null; if(!velho) throw new Error('escolha qual arquivo vai ser substituído') }
+      else { var ch=dlCheios(cat,eqLim); if(ch.length) throw new Error('já tem '+DL_MAX_TIPO+' '+cat+' em '+ch.map(function(k){ var e=dlEquip(k); return e?e.nome:k }).join(', ')+' — escolha SUBSTITUIR') }
+      if(velho&&!pastaId&&velho.pasta_id) pastaId=velho.pasta_id
       var row2={categoria:cat,titulo:tit,versao:v('dla_ver').toUpperCase()||null,marca:v('dla_mar').toUpperCase()||null,descricao:v('dla_desc').toUpperCase()||null,equip:eqs,vigente:vig,criado_por:dlUser()}
       if(pastaId) row2.pasta_id=pastaId
       if(f){ var limpo=String(f.name).normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Za-z0-9._-]+/g,'_').slice(-90)
@@ -6891,12 +6910,13 @@ __crud.dlArqGrava=async function(){ var v=function(id){ var e=document.getElemen
       else row2.link=link
       var r2=await sb.from('dl_arquivos').insert(row2).select(); if(r2.error) throw new Error(r2.error.message)
       var nv=r2.data[0]; DB.dla=DB.dla||[]; DB.dla.unshift(nv)
-      // nova versão em uso: a anterior da mesma categoria nos mesmos equipamentos vira "versão antiga"
-      if(vig && DL_VERSAO_UNICA[cat] && eqs.length){ var velhas=DB.dla.filter(function(a){ return a.id!==nv.id && a.categoria===cat && a.vigente!==false && (a.equip||[]).length && (a.equip||[]).every(function(k){ return eqs.indexOf(k)>=0 }) })
-        if(velhas.length){ var ids=velhas.map(function(a){ return a.id }), r3=await sb.from('dl_arquivos').update({vigente:false,atualizado_por:dlUser(),atualizado_em:new Date().toISOString()}).in('id',ids)
-          if(!r3.error) velhas.forEach(function(a){ a.vigente=false }) } }
+      // SUBSTITUIR: o escolhido sai destes equipamentos (se ele também vale para outros, continua lá; se não, é apagado)
+      if(velho){ var resta=(velho.equip||[]).filter(function(k){ return eqs.indexOf(k)<0 })
+        if(resta.length){ var r3=await sb.from('dl_arquivos').update({equip:resta,atualizado_por:dlUser(),atualizado_em:new Date().toISOString()}).eq('id',velho.id); if(!r3.error) velho.equip=resta }
+        else { var r4=await sb.from('dl_arquivos').delete().eq('id',velho.id); if(!r4.error){ if(velho.arquivo_path){ try{ await sb.storage.from(DL_BUCKET).remove([velho.arquivo_path]) }catch(_s){} } DB.dla=DB.dla.filter(function(x){ return x.id!==velho.id }) } }
+        try{ auditLog('substituiu','dl_arquivos',velho.id,velho.titulo,'por '+tit) }catch(_a){} }
       try{ auditLog('enviou','dl_arquivos',nv.id,tit,cat+(f?' · '+f.name:' · link')) }catch(_a){}
-      toast((f?'Arquivo enviado':'Link salvo')+': '+tit) }
+      toast((velho?'Substituído: '+velho.titulo+' → ':(f?'Arquivo enviado: ':'Link salvo: '))+tit) }
     var volta=DLA.volta; closeForm(); dlTudo(); if(volta) __crud.dlEquip(volta)
   }catch(e){ toast('Não salvou: '+e.message,false); if(bt){ bt.disabled=false; bt.textContent=DLA.id?'SALVAR':'ENVIAR' } } }
 __crud.dlExcluiArq=async function(id){ var a=(DB.dla||[]).filter(function(x){ return x.id===id })[0]; if(!a) return
