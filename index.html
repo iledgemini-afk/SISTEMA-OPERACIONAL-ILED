@@ -10283,14 +10283,15 @@ function crsSugestoes(){
     var usados={}
     // 1) vínculos que você já confirmou
     var pares=[]
-    P.ev.forEach(function(e){ var v=dec['novo|'+M+'|'+e.chave]; if(v && v.decisao==='vinculo' && v.ef_id){ var ef=efs.filter(function(o){ return String(o.id)===String(v.ef_id) })[0]; if(ef){ pares.push({e:e,ef:ef}); usados[ef.id]=1; e._ok=1 } } })
+    P.ev.forEach(function(e){ var v=dec[(e.extra?'novo|extra|':'novo|'+M+'|')+e.chave]; if(v && v.decisao==='vinculo' && v.ef_id){ var ef=efs.filter(function(o){ return String(o.id)===String(v.ef_id) })[0]; if(ef){ pares.push({e:e,ef:ef}); usados[ef.id]=1; e._ok=1 } } })
     // 2) casamento automático: nome parecido + mesma UF (quando as duas têm) + datas perto (±7 dias)
     var cand=[]
     P.ev.forEach(function(e){ if(e._ok) return; efs.forEach(function(ef){ var sc=crsScore(e,ef); if(!sc || (e.extra && sc<1)) return
       if(e.uf && ef.uf && String(ef.uf).toUpperCase()!==e.uf) return
       var ds=crsDatasEF(ef)
       if(!e.extra && ds.length){ var a=crsIso(M,e.ini), b=crsIso(M,e.fim), da=new Date(ds[0]+'T12:00:00'), db=new Date(ds[ds.length-1]+'T12:00:00')
-        if(new Date(a+'T12:00:00')-db>7*864e5 || da-new Date(b+'T12:00:00')>7*864e5) return }
+        // evento que já aparece no dia 1 vem do mês anterior; o que vai até o último dia continua no seguinte
+        if((e.ini>1 && new Date(a+'T12:00:00')-db>7*864e5) || (e.fim<P.ult && da-new Date(b+'T12:00:00')>7*864e5)) return }
       else if(e.extra && ds.length && (ds[ds.length-1]<ini || ds[0]>labMesAdd(M,1)+'-31')) return
       cand.push({e:e,ef:ef,sc:sc+(ds.length?0.1:0)}) }) })   // empate: prefere o lançamento que tem datas
     cand.sort(function(x,y){ return y.sc-x.sc })
@@ -10305,16 +10306,17 @@ function crsSugestoes(){
       var dv=Math.max(crsFase(e,'DEVOLUCAO',true)||0,crsFase(e,'RETORNO',true)||0); if(dv) alvo.data_retirada=crsIso(M,dv)
       Object.keys(alvo).forEach(function(k){ var atual=ef[k]?String(ef[k]).slice(0,10):'', novo=alvo[k]; if(atual===novo) return
         // começou no mês anterior / termina no mês seguinte: o cronograma só enxerga até a borda do mês
-        if(/entrega|montagem|evento_ini/.test(k) && novo===ini && atual && atual<ini) return
-        if(/evento_fim|desmontagem|retirada/.test(k) && novo===fim && atual && atual>fim) return
+        if(/^data_(entrega|montagem|evento_ini)$/.test(k) && (e.ini===1 || (novo===ini && atual && atual<ini))) return   // começou antes deste mês: o início é do mês anterior
+        if(/^data_(evento_fim|desmontagem|retirada)$/.test(k) && novo===fim && atual && atual>fim) return
         L.push({tipo:'alt',M:M,e:e,ef:ef,campo:k,atual:atual,novo:novo}) })
       if(e.metr!=null && Math.abs((+ef.metragem||0)-e.metr)>0.009) L.push({tipo:'alt',M:M,e:e,ef:ef,campo:'metragem',atual:ef.metragem==null?'':String(+ef.metragem),novo:String(e.metr)})
       if(!ef.uf && e.uf) L.push({tipo:'alt',M:M,e:e,ef:ef,campo:'uf',atual:'',novo:e.uf}) })
     // 4) no cronograma e sem evento no sistema
     P.ev.forEach(function(e){ if(!e._ok) L.push({tipo:'novo',M:M,e:e}) })
   })
-  L.forEach(function(s){ s.chave=s.tipo==='novo'?('novo|'+s.M+'|'+s.e.chave):('alt|'+s.ef.id+'|'+s.campo+'|'+s.novo) })
-  return {lista:L.filter(function(s){ return !dec[s.chave] }), meses:meses}
+  L.forEach(function(s){ s.chave=s.tipo==='novo'?((s.e.extra?'novo|extra|':'novo|'+s.M+'|')+s.e.chave):('alt|'+s.ef.id+'|'+s.campo+'|'+s.novo) })
+  var vistos={}
+  return {lista:L.filter(function(s){ if(dec[s.chave]||vistos[s.chave]) return false; vistos[s.chave]=1; return true }), meses:meses}
 }
 function crsFmt(k,v){ if(!v) return '<i style="opacity:.6">vazio</i>'; if(/^data_/.test(k)) return dbr(v); if(k==='metragem') return fmt(+v)+' m²'; return esc(v) }
 function crsFasesTxt(e,M){ if(e.extra) return 'coluna depois do fim do mês (data a confirmar)'
