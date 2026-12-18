@@ -1231,7 +1231,7 @@ function saudePinta(){ var bx=document.getElementById('saude_box'); if(!bx) retu
 function tvMeioDiaIni(o){ var d=new Date(); o.diaMD=(d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate())+(d.getHours()>=12?'|12':'') }
 function tvMeioDiaHora(o){ var d=new Date(), k=(d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate())+'|12'; if(d.getHours()<12||o.diaMD===k) return false; o.diaMD=k; return true }
 var SINC={ok:null, em:null, fullEm:0, inc:false, chg:{}, forca:false}
-var SINC_PK={config:'parametro',dl_fichas:'equip',lab_metas:'mes_ano',lab_modelos:'modelo',lab_pixels:'sku',painel_config:'parametro'}
+var SINC_PK={cronograma_drive:'mes_ano',ef_sug_decisao:'chave',config:'parametro',dl_fichas:'equip',lab_metas:'mes_ano',lab_modelos:'modelo',lab_pixels:'sku',painel_config:'parametro'}
 var SINC_FULL_MS=6*3600*1000, CACHE_V='c1'
 window.__sincInfo=function(){ return {ok:SINC.ok,em:SINC.em,inc:SINC.inc,fullEm:SINC.fullEm?new Date(SINC.fullEm).toLocaleString('pt-BR'):null,tabelasMudaram:Object.keys(SINC.chg||{})} }
 function idbAbre(){ return new Promise(function(ok,falha){ try{ if(!window.indexedDB){ falha(new Error('sem indexedDB')); return } var r=indexedDB.open('iled_cache',1)
@@ -1429,6 +1429,8 @@ async function loadAllNucleo(manual){
     ['ifos','insfixa_os','criado_em',false],
     ['pev','producao_posevento','criado_em',false],
     ['evf','eventos_fechados','criado_em',false],
+    ['crdrive','cronograma_drive','mes_ano',false],
+    ['crdec','ef_sug_decisao','decidido_em',false],
     ['osr','os_registro','id',true],
     ['osv','os_vinculos','criado_em',true],
     ['flx','fluxo_progresso','criado_em',false],
@@ -10225,6 +10227,150 @@ async function evsubAplica(){
   toast(ok+' sublocação(ões) atualizada(s)'+(add?' · '+add+' evento(s) adicionado(s) ao histórico':'')+(falha.length?' — falhou: '+falha.join(', '):''),!falha.length)
   if(typeof loadAll==='function') await loadAll(); try{ evhPinta(false) }catch(_e){} }
 
+/* ===================== CRONOGRAMA DO DRIVE → SUGESTÕES PARA O EVENTO FECHADO (18/dez/2026) =====================
+   Uma tarefa agendada (seg–sex, 8h/11h/14h/17h) lê a planilha do mês no Drive ("MM - MÊS DE AAAA") e grava a grade
+   de eventos em cronograma_drive. Aqui o sistema compara com o Evento Fechado e mostra SUGESTÕES.
+   Nada muda no Evento Fechado sem aprovação (só admin vê e decide). Decisões ficam em ef_sug_decisao:
+   aprovado / recusado (não volta a sugerir o mesmo valor) / vinculo (o evento do cronograma é um EF já lançado). */
+var CRS={aberto:true, lim:12}
+var CRS_STOP={SUB:1,SUBLOC:1,SUBLOCACAO:1,VENDA:1,INSTALACAO:1,FIXA:1,LOCACAO:1,TRANSPORTE:1,REVEILLON:1,VIRADA:1,DE:1,DA:1,DO:1,DOS:1,DAS:1,E:1,A:1,O:1,M:1,M2:1,PARTE:1,'1A':1,CARRETAS:1,COM:1,OPCAO:1,COMPRA:1}
+var CRS_CAMPO={data_entrega:'Entrega / retirada pelo cliente',data_montagem:'Montagem',data_evento_ini:'Início do evento',data_evento_fim:'Fim do evento',data_desmontagem:'Desmontagem',data_retirada:'Devolução / retorno',metragem:'Metragem (m²)',uf:'UF'}
+function crsNorm(s){ return String(s==null?'':s).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim() }
+function crsCSV(line){ var out=[],cur='',q=false
+  for(var i=0;i<line.length;i++){ var c=line.charAt(i)
+    if(q){ if(c==='"'){ if(line.charAt(i+1)==='"'){ cur+='"'; i++ } else q=false } else cur+=c }
+    else if(c==='"') q=true; else if(c===','){ out.push(cur); cur='' } else cur+=c }
+  out.push(cur); return out }
+function crsSemMetr(s){ return String(s||'').replace(/\d+(?:[.,]\d+)?\s*m[²2]\S*/gi,' ').replace(/\d+(?:[.,]\d+)?\s*m\b/gi,' ').replace(/\s+/g,' ').trim() }
+function crsTok(s){ return crsNorm(crsSemMetr(s)).replace(/[^A-Z0-9 ]/g,' ').split(' ').filter(function(t){ return t.length>=2 && !CRS_STOP[t] && !/^\d+$/.test(t) }) }
+function crsIso(M,d){ return M+'-'+String(d).padStart(2,'0') }
+// lê a grade gravada pela tarefa → eventos do mês (com fase por dia) e "extras" (colunas depois do último dia, sem data confiável)
+function crsParse(txt,M){
+  var linhas=String(txt||'').indexOf('\n')>=0?String(txt).split(/\r?\n/):String(txt||'').split(/\s(?=EVENTO \d+,)/)
+  linhas=linhas.filter(function(l){ return l.trim() }); if(!linhas.length) return {ev:[]}
+  var hdr=crsCSV(linhas[0]), ult=new Date(+M.slice(0,4),+M.slice(5,7),0).getDate(), cols=[], prev=0, fimDias=hdr.length
+  for(var i=1;i<hdr.length;i++){ var d=parseInt(hdr[i],10); if(!(d>=1&&d<=31) || d<prev || (prev>=ult && d!==prev)){ fimDias=i; break } cols.push({i:i,d:d}); prev=d }
+  var ev={}
+  linhas.slice(1).forEach(function(l){ var r=crsCSV(l)
+    for(var i=1;i<Math.min(r.length,hdr.length);i++){ var c=String(r[i]||'').trim(); if(!c) continue
+      var m=c.match(/^([A-Za-z]{2})\s*-\s*(.+?)\s*(?:\(([^()]*)\))?\s*$/); if(!m) continue   // só células "UF - EVENTO (FASE)"
+      var uf=m[1].toUpperCase(), corpo=m[2].trim(), fase=crsNorm(m[3]||''), k=uf+'|'+crsNorm(crsSemMetr(corpo)).replace(/[^A-Z0-9 ]/g,' ').replace(/\s+/g,' ').trim()
+      var mm=corpo.match(/(\d+(?:[.,]\d+)?)\s*m[²2]/i)
+      var e=ev[k]||(ev[k]={chave:k,uf:uf,nome:crsSemMetr(corpo),metr:null,dias:{},extra:true,toks:crsTok(corpo)})
+      if(mm && e.metr==null) e.metr=+mm[1].replace(',','.')
+      if(i<fimDias){ var col=cols.filter(function(x){ return x.i===i })[0]; if(!col) continue; e.extra=false
+        ;(fase||'—').split('/').forEach(function(f){ f=f.trim(); (e.dias[f]=e.dias[f]||{})[col.d]=1 }) }
+    } })
+  return {ev:Object.keys(ev).map(function(k){ var e=ev[k]; var td=[]; Object.keys(e.dias).forEach(function(f){ Object.keys(e.dias[f]).forEach(function(d){ td.push(+d) }) })
+    e.ini=td.length?Math.min.apply(null,td):null; e.fim=td.length?Math.max.apply(null,td):null; return e }), ult:ult}
+}
+function crsFase(e,f,max){ var o=e.dias[f]; if(!o) return null; var ds=Object.keys(o).map(Number); return max?Math.max.apply(null,ds):Math.min.apply(null,ds) }
+function crsLev1(a,b){ if(a===b) return true; if(Math.abs(a.length-b.length)>1||a.length<4) return false; return labLev(a,b,1)<=1 }
+function crsScore(e,ef){ var t2=crsTok(ef.nome), hit=0
+  if(/MANUTENCAO/.test(crsNorm(e.nome))!==/MANUTENCAO/.test(crsNorm(ef.nome))) return 0
+  e.toks.forEach(function(t){ if(t2.some(function(u){ return crsLev1(t,u) })) hit++ })
+  var s=e.toks.length?hit/e.toks.length:0
+  var j1=e.toks.join(''), j2=t2.join(''); if(j1.length>=5 && j2.indexOf(j1)>=0) s=Math.max(s,1)   // "CRIA LED" ↔ "CRIALED"
+  var forte=e.toks.some(function(t){ return t.length>=4 && t2.some(function(u){ return crsLev1(t,u) }) })
+  return (s>=1 || (s>=0.5 && forte))?s:0 }
+function crsDatasEF(ef){ return ['data_entrega','data_montagem','data_evento_ini','data_evento_fim','data_desmontagem','data_retirada'].map(function(k){ return ef[k]?String(ef[k]).slice(0,10):'' }).filter(Boolean).sort() }
+function crsDec(){ var m={}; (DB.crdec||[]).forEach(function(x){ m[x.chave]=x }); return m }
+// monta a lista de sugestões de todos os meses lidos a partir do mês atual
+function crsSugestoes(){
+  var hjM=mesAtual(), dec=crsDec(), efs=(DB.evf||[]).filter(function(o){ return o.status!=='cancelado' }), L=[], meses=[]
+  ;(DB.crdrive||[]).filter(function(r){ return String(r.mes_ano)>=hjM }).sort(function(a,b){ return String(a.mes_ano).localeCompare(String(b.mes_ano)) }).forEach(function(r){
+    var M=String(r.mes_ano), P=crsParse(r.conteudo,M), ini=M+'-01', fim=crsIso(M,P.ult); meses.push(r)
+    var usados={}
+    // 1) vínculos que você já confirmou
+    var pares=[]
+    P.ev.forEach(function(e){ var v=dec['novo|'+M+'|'+e.chave]; if(v && v.decisao==='vinculo' && v.ef_id){ var ef=efs.filter(function(o){ return String(o.id)===String(v.ef_id) })[0]; if(ef){ pares.push({e:e,ef:ef}); usados[ef.id]=1; e._ok=1 } } })
+    // 2) casamento automático: nome parecido + mesma UF (quando as duas têm) + datas perto (±7 dias)
+    var cand=[]
+    P.ev.forEach(function(e){ if(e._ok) return; efs.forEach(function(ef){ var sc=crsScore(e,ef); if(!sc || (e.extra && sc<1)) return
+      if(e.uf && ef.uf && String(ef.uf).toUpperCase()!==e.uf) return
+      var ds=crsDatasEF(ef)
+      if(!e.extra && ds.length){ var a=crsIso(M,e.ini), b=crsIso(M,e.fim), da=new Date(ds[0]+'T12:00:00'), db=new Date(ds[ds.length-1]+'T12:00:00')
+        if(new Date(a+'T12:00:00')-db>7*864e5 || da-new Date(b+'T12:00:00')>7*864e5) return }
+      else if(e.extra && ds.length && (ds[ds.length-1]<ini || ds[0]>labMesAdd(M,1)+'-31')) return
+      cand.push({e:e,ef:ef,sc:sc+(ds.length?0.1:0)}) }) })   // empate: prefere o lançamento que tem datas
+    cand.sort(function(x,y){ return y.sc-x.sc })
+    cand.forEach(function(c){ if(c.e._ok || (usados[c.ef.id] && !c.e.extra)) return; c.e._ok=1; if(!c.e.extra) usados[c.ef.id]=1; pares.push({e:c.e,ef:c.ef}) })   // extra (sem data) pode cair num evento já casado
+    // 3) diferenças nos eventos casados (só o que o cronograma mostra; extras sem data só servem para casar)
+    pares.forEach(function(p){ var e=p.e, ef=p.ef; if(e.extra) return
+      var alvo={}
+      var mo=crsFase(e,'MONTAGEM'); if(mo) alvo.data_montagem=crsIso(M,mo)
+      var ei=crsFase(e,'EVENTO'), eff=crsFase(e,'EVENTO',true); if(ei){ alvo.data_evento_ini=crsIso(M,ei); alvo.data_evento_fim=crsIso(M,eff) }
+      var de=crsFase(e,'DESMONTAGEM',true); if(de) alvo.data_desmontagem=crsIso(M,de)
+      var en=crsFase(e,'RETIRADA')||crsFase(e,'ENTREGA'); if(en) alvo.data_entrega=crsIso(M,en)
+      var dv=Math.max(crsFase(e,'DEVOLUCAO',true)||0,crsFase(e,'RETORNO',true)||0); if(dv) alvo.data_retirada=crsIso(M,dv)
+      Object.keys(alvo).forEach(function(k){ var atual=ef[k]?String(ef[k]).slice(0,10):'', novo=alvo[k]; if(atual===novo) return
+        // começou no mês anterior / termina no mês seguinte: o cronograma só enxerga até a borda do mês
+        if(/entrega|montagem|evento_ini/.test(k) && novo===ini && atual && atual<ini) return
+        if(/evento_fim|desmontagem|retirada/.test(k) && novo===fim && atual && atual>fim) return
+        L.push({tipo:'alt',M:M,e:e,ef:ef,campo:k,atual:atual,novo:novo}) })
+      if(e.metr!=null && Math.abs((+ef.metragem||0)-e.metr)>0.009) L.push({tipo:'alt',M:M,e:e,ef:ef,campo:'metragem',atual:ef.metragem==null?'':String(+ef.metragem),novo:String(e.metr)})
+      if(!ef.uf && e.uf) L.push({tipo:'alt',M:M,e:e,ef:ef,campo:'uf',atual:'',novo:e.uf}) })
+    // 4) no cronograma e sem evento no sistema
+    P.ev.forEach(function(e){ if(!e._ok) L.push({tipo:'novo',M:M,e:e}) })
+  })
+  L.forEach(function(s){ s.chave=s.tipo==='novo'?('novo|'+s.M+'|'+s.e.chave):('alt|'+s.ef.id+'|'+s.campo+'|'+s.novo) })
+  return {lista:L.filter(function(s){ return !dec[s.chave] }), meses:meses}
+}
+function crsFmt(k,v){ if(!v) return '<i style="opacity:.6">vazio</i>'; if(/^data_/.test(k)) return dbr(v); if(k==='metragem') return fmt(+v)+' m²'; return esc(v) }
+function crsFasesTxt(e,M){ if(e.extra) return 'coluna depois do fim do mês (data a confirmar)'
+  return Object.keys(e.dias).map(function(f){ var ds=Object.keys(e.dias[f]).map(Number).sort(function(a,b){return a-b}); return (f==='—'?'sem fase':f.toLowerCase())+' '+ds.join(', ') }).join(' · ') }
+function crsPinta(){ var box=document.getElementById('crs_box'); if(!box) return
+  if(!(typeof SESSAO!=='undefined' && SESSAO && SESSAO.admin)){ box.innerHTML=''; return }
+  var R; try{ R=crsSugestoes() }catch(e){ console.warn('[cronograma]',e); box.innerHTML=''; return }
+  var L=R.lista, alt=L.filter(function(s){ return s.tipo==='alt' }), nov=L.filter(function(s){ return s.tipo==='novo' })
+  var lido=R.meses.map(function(r){ return esc(r.arquivo_nome||r.mes_ano)+' · lido '+(r.lido_em?new Date(r.lido_em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—') }).join(' · ')
+  var head='<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;cursor:pointer" onclick="__crud.crsTog()">'+
+    '<div class="eyebrow" style="color:var(--info);margin:0">📅 SUGESTÕES DO CRONOGRAMA (DRIVE)</div>'+
+    '<span class="chip '+(L.length?'wa':'ok')+'">'+(L.length?L.length+' PENDENTE'+(L.length>1?'S':''):'TUDO EM DIA')+'</span>'+
+    '<span class="mini" style="opacity:.7">'+(lido||'aguardando a primeira leitura do cronograma do mês')+'</span><div style="flex:1"></div>'+
+    '<span class="mini">'+(CRS.aberto?'▲ ESCONDER':'▼ VER')+'</span></div>'
+  if(!CRS.aberto || !L.length){ box.innerHTML='<div class="glass sec" style="margin-bottom:14px;border-color:rgba(var(--info-rgb),.35)">'+head+'</div>'; return }
+  var efOpts=(DB.evf||[]).filter(function(o){ return o.status!=='cancelado' }).sort(function(a,b){ return String(b.ef_numero||'').localeCompare(String(a.ef_numero||'')) })
+    .map(function(o){ return '<option value="'+o.id+'">'+esc(o.ef_numero||'')+' · '+esc(String(o.nome||'').slice(0,40))+'</option>' }).join('')
+  var idx=0; CRS.L=L
+  function lin(s){ var i=idx++
+    if(s.tipo==='alt') return '<tr><td><span class="chip nt">'+esc(s.ef.ef_numero||'')+'</span> <b>'+esc(String(s.ef.nome||'').slice(0,40))+'</b><div class="mini" style="opacity:.7">cronograma: '+esc(s.e.uf+' - '+s.e.nome)+' · '+esc(crsFasesTxt(s.e,s.M))+'</div></td>'+
+      '<td><b>'+esc(CRS_CAMPO[s.campo]||s.campo)+'</b></td><td>'+crsFmt(s.campo,s.atual)+' → <b style="color:var(--ok)">'+crsFmt(s.campo,s.novo)+'</b></td>'+
+      '<td style="white-space:nowrap"><button class="addbtn" onclick="__crud.crsAprova('+i+')" style="background:rgba(var(--ok-rgb),.14);border:1px solid rgba(var(--ok-rgb),.4);color:var(--ok)">✓ APROVAR</button> <button class="addbtn" onclick="__crud.crsRecusa('+i+')" style="background:rgba(225,6,0,.12);border:1px solid rgba(225,6,0,.3);color:var(--crit)">✕ RECUSAR</button></td></tr>'
+    return '<tr><td><span class="chip warn">NOVO</span> <b>'+esc(s.e.uf+' - '+s.e.nome)+'</b>'+(s.e.metr!=null?' · '+fmt(s.e.metr)+' m²':'')+'<div class="mini" style="opacity:.7">'+esc(crsFasesTxt(s.e,s.M))+'</div></td>'+
+      '<td colspan="2"><select id="crs_v'+i+'" style="max-width:320px"><option value="">— é um evento já lançado? escolha —</option>'+efOpts+'</select> <button class="addbtn" onclick="__crud.crsVincula('+i+')">VINCULAR</button></td>'+
+      '<td style="white-space:nowrap"><button class="addbtn" onclick="__crud.crsLanca('+i+')" style="background:rgba(var(--ok-rgb),.14);border:1px solid rgba(var(--ok-rgb),.4);color:var(--ok)">+ LANÇAR</button> <button class="addbtn" onclick="__crud.crsRecusa('+i+')" style="background:rgba(225,6,0,.12);border:1px solid rgba(225,6,0,.3);color:var(--crit)">✕ IGNORAR</button></td></tr>' }
+  box.innerHTML='<div class="glass sec" style="margin-bottom:14px;border-color:rgba(var(--info-rgb),.35)">'+head+
+    '<div class="mini" style="opacity:.75;margin:8px 0 10px">NADA MUDA NO EVENTO FECHADO SEM A SUA APROVAÇÃO. RECUSADO NÃO VOLTA A APARECER (A NÃO SER QUE O CRONOGRAMA MUDE O VALOR).</div>'+
+    (alt.length?'<div class="eyebrow" style="margin:6px 0">DIFERENÇAS NOS EVENTOS LANÇADOS ('+alt.length+')</div><div class="tblwrap"><table><thead><tr><th>Evento</th><th>Campo</th><th>Sistema → Cronograma</th><th></th></tr></thead><tbody>'+alt.map(lin).join('')+'</tbody></table></div>':'')+
+    (nov.length?'<div class="eyebrow" style="margin:14px 0 6px">NO CRONOGRAMA E SEM EVENTO FECHADO ('+nov.length+')</div><div class="tblwrap"><table><thead><tr><th>Cronograma</th><th colspan="2">Já está lançado com outro nome?</th><th></th></tr></thead><tbody>'+nov.map(lin).join('')+'</tbody></table></div>':'')+
+    '</div>'
+}
+__crud.crsTog=function(){ CRS.aberto=!CRS.aberto; crsPinta() }
+async function crsDecide(s,decisao,extra){ var row=Object.assign({chave:s.chave,decisao:decisao,ef_id:s.ef?s.ef.id:null,valor:s.novo||null,decidido_por:(SESSAO&&SESSAO.nome)||AUDIT_USER||null,decidido_em:new Date().toISOString()},extra||{})
+  var r=await sb.from('ef_sug_decisao').upsert(row,{onConflict:'chave'}).select('chave'); if(r.error) throw new Error(r.error.message); if(!r.data||!r.data.length) throw new Error('o banco não gravou a decisão (permissão da tabela ef_sug_decisao)')
+  DB.crdec=(DB.crdec||[]).filter(function(x){ return x.chave!==row.chave }).concat([row]) }
+__crud.crsAprova=async function(i){ var s=(CRS.L||[])[i]; if(!s||s.tipo!=='alt') return
+  try{ var up={}; up[s.campo]=s.campo==='metragem'?+s.novo:s.novo; up.atualizado_em=new Date().toISOString()
+    var r=await sb.from('eventos_fechados').update(up).eq('id',s.ef.id).select('id'); if(r.error) throw new Error(r.error.message); if(!r.data||!r.data.length) throw new Error('o banco não gravou (permissão da tabela eventos_fechados)')
+    await crsDecide(s,'aprovado')
+    try{ auditLog('alterou','eventos_fechados',s.ef.id,(s.ef.ef_numero||'')+' · '+(CRS_CAMPO[s.campo]||s.campo),'cronograma do Drive: '+(s.atual||'vazio')+' → '+s.novo) }catch(_a){}
+    toast((s.ef.ef_numero||'')+' · '+(CRS_CAMPO[s.campo]||s.campo)+' atualizado'); await loadAll(); crsPinta() }
+  catch(e){ toast('Erro: '+e.message,false) } }
+__crud.crsRecusa=async function(i){ var s=(CRS.L||[])[i]; if(!s) return
+  try{ await crsDecide(s,'recusado'); toast(s.tipo==='novo'?'Ignorado':'Recusado — não volta a aparecer'); crsPinta() }catch(e){ toast('Erro: '+e.message,false) } }
+__crud.crsVincula=async function(i){ var s=(CRS.L||[])[i], sel=document.getElementById('crs_v'+i); if(!s||!sel||!sel.value){ toast('Escolha o evento já lançado',false); return }
+  try{ await crsDecide(s,'vinculo',{ef_id:+sel.value,valor:null}); toast('Vinculado — as próximas leituras comparam com esse evento'); crsPinta() }catch(e){ toast('Erro: '+e.message,false) } }
+// abre o formulário normal de Evento Fechado já preenchido (o resto do fluxo — setores, OS, duplicidade — é o de sempre)
+__crud.crsLanca=function(i){ var s=(CRS.L||[])[i]; if(!s||s.tipo!=='novo') return; var e=s.e, M=s.M
+  EF=efNovoObj(); EF.ef_numero=efProxNumero(); EF.nome=e.nome; EF.uf=e.uf; if(e.metr!=null) EF.metragem=e.metr
+  if(/\bVENDA\b/.test(crsNorm(e.nome))) EF.tipo='venda'
+  var f=function(n,max){ var d=crsFase(e,n,max); return d?crsIso(M,d):'' }
+  EF.data_montagem=f('MONTAGEM'); EF.data_evento_ini=f('EVENTO'); EF.data_evento_fim=f('EVENTO',true); EF.data_desmontagem=f('DESMONTAGEM',true)
+  EF.data_entrega=f('RETIRADA')||f('ENTREGA'); EF.data_retirada=f('DEVOLUCAO',true)||f('RETORNO',true)
+  EF.observacoes='VINDO DO CRONOGRAMA DO DRIVE ('+M+'): '+e.uf+' - '+e.nome+' · '+crsFasesTxt(e,M)
+  EF_MODO='editor'; viewEvFechado(); window.scrollTo(0,0); toast('Confira e salve — o evento sai da lista de sugestões depois de salvo') }
+
 function viewEvFechado(){
   if(typeof FLX_MODO!=='undefined' && FLX_MODO){ $('#view').innerHTML=flxHTML(); wireFlx(); return }
   if(EF_VIEW==='drive'){ $('#view').innerHTML=drvHTML(); wireDrv(); return }
@@ -10256,6 +10402,7 @@ function viewEvFechado(){
       '<button class="btn p" onclick="__crud.efGoDrive()" style="padding:10px 18px;margin-right:8px;background:rgba(var(--info-rgb),.16);border:1px solid rgba(var(--info-rgb),.45);color:var(--info)">📅 Drive · Calendário</button>'+
       '<button class="btn p" onclick="__crud.efNovo()" style="padding:10px 18px">+ Novo evento</button>'+
     '</div>'+
+    '<div id="crs_box"></div>'+
     '<div class="glass sec" style="margin-bottom:14px"><div class="eyebrow" style="color:var(--red);margin-bottom:10px">Fluxogramas interativos</div>'+
       '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">'+
       '<select id="flx_evsel" style="min-width:240px"><option value="">— fluxograma modelo (sem evento) —</option>'+
@@ -10267,6 +10414,7 @@ function viewEvFechado(){
     '</div>'+
     '<div id="evh_box"></div>'
   evhPinta(false)
+  try{ crsPinta() }catch(_c){ console.warn('[cronograma]',_c) }
 }
 function efEditorHTML(){
   var o=EF
