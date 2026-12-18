@@ -2410,10 +2410,23 @@ function openForm(table,row){
       if(alvo==='lab_metas'){
         obj.mes_ano=String(obj.mes_ano||'').trim()
         if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(obj.mes_ano)) throw new Error('mês no formato AAAA-MM (ex.: '+mesAtual()+')')
-        // já existe meta desse mês: atualiza a mesma em vez de criar outra
-        var _mx=(DB.lmeta||[]).find(function(x){ return x.mes_ano===obj.mes_ano && (!ed || String(x.id)!==String(row.id)) })
-        if(_mx){ var _um=await sb.from('lab_metas').update({meta_modulos:obj.meta_modulos}).eq('id',_mx.id).select('id'); if(_um.error) throw new Error(_um.error.message); if(!_um.data||!_um.data.length) throw new Error('o banco não gravou a meta (permissão da tabela lab_metas)')
-          closeForm(); toast('Meta de '+obj.mes_ano+' atualizada: '+fmt(obj.meta_modulos)+' módulos'); await loadAll(); return }
+        // lab_metas NÃO tem coluna id: a chave é o próprio mês (mes_ano). Grava sempre por mes_ano (18/dez/2026)
+        var _mm=(obj.meta_modulos===''||obj.meta_modulos==null)?null:+obj.meta_modulos
+        var _mOld=(row&&!row.__novo&&row.mes_ano)?String(row.mes_ano):''
+        var _mx=(DB.lmeta||[]).find(function(x){ return x.mes_ano===obj.mes_ano })
+        var _um
+        if(_mOld && _mOld!==obj.mes_ano){
+          // trocou o mês do registro: não pode cair em cima de outro mês que já tem meta
+          if(_mx) throw new Error('já existe meta para '+obj.mes_ano+' — edite a meta desse mês')
+          _um=await sb.from('lab_metas').update({mes_ano:obj.mes_ano,meta_modulos:_mm}).eq('mes_ano',_mOld).select('mes_ano')
+        } else if(_mx || _mOld){
+          _um=await sb.from('lab_metas').update({meta_modulos:_mm}).eq('mes_ano',obj.mes_ano).select('mes_ano')
+        } else {
+          _um=await sb.from('lab_metas').insert({mes_ano:obj.mes_ano,meta_modulos:_mm}).select('mes_ano')
+        }
+        if(_um.error) throw new Error(_um.error.message)
+        if(!_um.data||!_um.data.length) throw new Error('o banco não gravou a meta (permissão da tabela lab_metas)')
+        closeForm(); toast('Meta de '+obj.mes_ano+' salva: '+fmt(_mm)+' módulos'); await loadAll(); return
       }
       if(alvo==='prod_uber' && !((+obj.valor)>0)) throw new Error('o valor da corrida tem que ser maior que zero')
       if(alvo==='insfixa_obras'){
