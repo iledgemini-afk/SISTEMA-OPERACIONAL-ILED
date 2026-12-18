@@ -1798,7 +1798,9 @@ const SPEC={
   ]},
   lab_metas:{titulo:'Meta do gestor',campos:[
     {k:'mes_ano',l:'Mês (AAAA-MM)',t:'text',req:true},
-    {k:'meta_modulos',l:'Meta de módulos',t:'number'},
+    {k:'meta_bsb',l:'Meta Brasília (módulos)',t:'number'},
+    {k:'meta_sp',l:'Meta São Paulo (módulos)',t:'number'},
+    {k:'meta_modulos',l:'Meta geral (em branco = Brasília + São Paulo)',t:'number'},
   ]},
   lab_modelos:{titulo:'Modelo do laboratório',campos:[
     {k:'modelo',l:'Modelo (nome exato)',t:'text',full:true,req:true},
@@ -2411,22 +2413,25 @@ function openForm(table,row){
         obj.mes_ano=String(obj.mes_ano||'').trim()
         if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(obj.mes_ano)) throw new Error('mês no formato AAAA-MM (ex.: '+mesAtual()+')')
         // lab_metas NÃO tem coluna id: a chave é o próprio mês (mes_ano). Grava sempre por mes_ano (18/dez/2026)
-        var _mm=(obj.meta_modulos===''||obj.meta_modulos==null)?null:+obj.meta_modulos
+        var _nv=function(v){ return (v===''||v==null||isNaN(+v))?null:+v }
+        var _mb=_nv(obj.meta_bsb), _ms=_nv(obj.meta_sp), _mm=_nv(obj.meta_modulos)
+        if(_mm==null && (_mb!=null || _ms!=null)) _mm=(_mb||0)+(_ms||0)
+        var _val={meta_modulos:_mm, meta_bsb:_mb, meta_sp:_ms}
         var _mOld=(row&&!row.__novo&&row.mes_ano)?String(row.mes_ano):''
         var _mx=(DB.lmeta||[]).find(function(x){ return x.mes_ano===obj.mes_ano })
         var _um
         if(_mOld && _mOld!==obj.mes_ano){
           // trocou o mês do registro: não pode cair em cima de outro mês que já tem meta
           if(_mx) throw new Error('já existe meta para '+obj.mes_ano+' — edite a meta desse mês')
-          _um=await sb.from('lab_metas').update({mes_ano:obj.mes_ano,meta_modulos:_mm}).eq('mes_ano',_mOld).select('mes_ano')
+          _um=await sb.from('lab_metas').update(Object.assign({mes_ano:obj.mes_ano},_val)).eq('mes_ano',_mOld).select('mes_ano')
         } else if(_mx || _mOld){
-          _um=await sb.from('lab_metas').update({meta_modulos:_mm}).eq('mes_ano',obj.mes_ano).select('mes_ano')
+          _um=await sb.from('lab_metas').update(_val).eq('mes_ano',obj.mes_ano).select('mes_ano')
         } else {
-          _um=await sb.from('lab_metas').insert({mes_ano:obj.mes_ano,meta_modulos:_mm}).select('mes_ano')
+          _um=await sb.from('lab_metas').insert(Object.assign({mes_ano:obj.mes_ano},_val)).select('mes_ano')
         }
         if(_um.error) throw new Error(_um.error.message)
         if(!_um.data||!_um.data.length) throw new Error('o banco não gravou a meta (permissão da tabela lab_metas)')
-        closeForm(); toast('Meta de '+obj.mes_ano+' salva: '+fmt(_mm)+' módulos'); await loadAll(); return
+        closeForm(); toast('Meta de '+obj.mes_ano+' salva: geral '+fmt(_mm||0)+(_mb!=null?' · Brasília '+fmt(_mb):'')+(_ms!=null?' · São Paulo '+fmt(_ms):'')); await loadAll(); return
       }
       if(alvo==='prod_uber' && !((+obj.valor)>0)) throw new Error('o valor da corrida tem que ser maior que zero')
       if(alvo==='insfixa_obras'){
@@ -12892,8 +12897,8 @@ function tvFrotas(){ return (DB.ftro||[]).map(function(x){ var st=trocaSit(x)
       kmAtual:st.data?'POR DATA':fmt(trocaKmInfo(x).km), faltante:st.faltaTxt, indicador:st.venc?'VENCIDO':(st.prox?'PRÓXIMO':'EM DIA'), _o:st.ordem} })
   .sort(function(a,b){ return a._o-b._o }).map(function(v){ delete v._o; return v }) }
 function tvProducaoLab(){ if(typeof ltvDados!=='function' || !(DB.lprod||[]).length) return null
-  var sv={mes:LABP.mes,de:LABP.de,ate:LABP.ate}, D
-  try{ LABP.mes=null; LABP.de=''; LABP.ate=''; D=ltvDados() }catch(e){ console.warn('tv lab',e); D=null } finally { LABP.mes=sv.mes; LABP.de=sv.de; LABP.ate=sv.ate }
+  var sv={mes:LABP.mes,de:LABP.de,ate:LABP.ate,loc:LAB_LOC}, D
+  try{ LABP.mes=null; LABP.de=''; LABP.ate=''; LAB_LOC=''; D=ltvDados() }catch(e){ console.warn('tv lab',e); D=null } finally { LABP.mes=sv.mes; LABP.de=sv.de; LABP.ate=sv.ate; LAB_LOC=sv.loc }
   if(!D) return null
   var som=function(k){ return D.doMes.reduce(function(a,x){ return a+(+x[k]||0) },0) }
   var st=!D.meta?'SEM META':(D.feito>=D.meta?'META BATIDA':(D.proj>=D.meta?'EM DIA':(D.proj>=D.meta*0.9?'ATENÇÃO':'ALERTA')))
@@ -15935,7 +15940,7 @@ function relEstoque(p,de,ate){
 }
 // meta do gestor (aba Laboratório → Definir meta): progresso do mês que contém o fim do período
 function relLabMetaHTML(p){
-  var M=String(p.ate).slice(0,7), mo=(DB.lmeta||[]).find(function(x){ return x.mes_ano===M }), meta=+(mo&&mo.meta_modulos)||0
+  var M=String(p.ate).slice(0,7), mo=(DB.lmeta||[]).find(function(x){ return x.mes_ano===M }), meta=labMetaDe(mo,'')
   if(!meta) return ''
   var ini=M+'-01', fimMes=new Date(+M.slice(0,4),+M.slice(5,7),0), fim=relISO(fimMes), corte=p.ate<fim?p.ate:fim, hj=relISO(new Date()); if(corte>hj) corte=hj
   var feito=(DB.lprod||[]).filter(function(x){ return String(x.tipo_registro||'producao')==='producao' && relIn(x.data,ini,corte) }).reduce(function(a,x){return a+relN(x.q_modulos)},0)
@@ -25483,6 +25488,12 @@ function lablLancadosNoDia(iso){
   lablTecnicos().forEach(function(t){ if(up[String(t.nome).trim().toUpperCase()]) set[t.nome]=true }); return set
 }
 // ---- cadastro de técnicos ----
+__crud.labTecBase=async function(id){
+  var t=(DB.ltec||[]).find(function(x){ return String(x.id)===String(id) }); if(!t) return
+  var nova=String(t.base||'BSB').toUpperCase()==='SP'?'BSB':'SP'
+  try{ var r=await sb.from('lab_tecnicos').update({base:nova}).eq('id',id).select('id'); if(r.error) throw new Error(r.error.message); if(!r.data||!r.data.length) throw new Error('o banco não gravou (permissão da tabela lab_tecnicos)')
+    t.base=nova; toast(t.nome+' → '+(nova==='SP'?'SÃO PAULO':'BRASÍLIA')); if(typeof loadAll==='function') await loadAll(); viewLab() }
+  catch(err){ toast('Erro: '+err.message,false) } }
 __crud.lablAddTec=async function(){
   var nome=prompt('Nome do técnico do laboratório:'); if(!nome||!nome.trim())return
   try{
@@ -25736,7 +25747,9 @@ function lablPainelHTML(){
     } else {
       resumo='<span class="chip" style="opacity:.6">— sem lançamento —</span>'
     }
-    return '<tr><td style="font-weight:600;vertical-align:top;padding-top:12px">'+esc(t.nome)+'</td>'+
+    var _bs=String(t.base||'BSB').toUpperCase()==='SP'?'SP':'BSB'
+    return '<tr><td style="font-weight:600;vertical-align:top;padding-top:12px">'+esc(t.nome)+
+      ' <button type="button" class="chip '+(_bs==='SP'?'warn':'info')+'" style="cursor:pointer;font-size:var(--fs12);margin-left:4px" title="LOCALIDADE DO TÉCNICO — CLIQUE PARA TROCAR" onclick="__crud.labTecBase('+t.id+')">'+(_bs==='SP'?'SÃO PAULO':'BRASÍLIA')+'</button></td>'+
       '<td>'+resumo+'</td>'+
       '<td style="vertical-align:top;padding-top:8px"><button class="addbtn" onclick="__crud.lablLancar(\''+esc(t.nome).replace(/'/g,"\\'")+'\')">+ Lançar</button>'+
       '<button class="addbtn" onclick="__crud.lablDelTec('+t.id+')" style="background:rgba(225,6,0,.12);border:1px solid rgba(225,6,0,.3);color:var(--crit);margin-left:4px" title="Remover técnico">✕</button></td></tr>'
@@ -26482,15 +26495,30 @@ function ltvISO(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2
 function ltvUteis(a,b){ var n=0, d=new Date(a+'T12:00:00'), e=new Date(b+'T12:00:00'); while(d<=e){ var w=d.getDay(); if(w>0&&w<6&&!feriadoNac(ltvISO(d))) n++; d.setDate(d.getDate()+1) } return n }
 /* período que o Laboratório mostra (aba, mostradores e Modo TV): um mês inteiro ou de/até */
 var LABP={mes:null,de:'',ate:''}
+/* LOCALIDADE do Laboratório (18/dez/2026): '' = GERAL, 'BSB' = Brasília, 'SP' = São Paulo.
+   A base vem do cadastro do técnico (lab_tecnicos.base); quem não tem cadastro conta como Brasília.
+   A meta vem de lab_metas: meta_bsb, meta_sp e meta_modulos (geral; em branco = Brasília + São Paulo). */
+var LAB_LOC=''; try{ var _ll=localStorage.getItem('iled_lab_loc'); if(_ll==='BSB'||_ll==='SP') LAB_LOC=_ll }catch(e){}
+var LAB_LOC_NOME={'':'GERAL','BSB':'BRASÍLIA','SP':'SÃO PAULO'}
+function labBaseMapa(){ var m={}; (DB.ltec||[]).forEach(function(t){ var n=labTecNorm(t.nome); if(n) m[n]=String(t.base||'BSB').toUpperCase()==='SP'?'SP':'BSB' }); return m }
+function labBaseDe(nome,mapa){ return (mapa||labBaseMapa())[labTecNorm(nome)]||'BSB' }
+function labMetaDe(mo,loc){ if(!mo) return 0; if(loc===undefined) loc=LAB_LOC
+  if(loc==='BSB') return +mo.meta_bsb||0
+  if(loc==='SP') return +mo.meta_sp||0
+  var g=+mo.meta_modulos||0; if(!g) g=(+mo.meta_bsb||0)+(+mo.meta_sp||0); return g }
+// roda fn com DB.lprod só da localidade escolhida (mostradores da aba e Modo TV) e devolve o DB como estava
+function labComLoc(fn){ if(!LAB_LOC) return fn(); var all=DB.lprod, mp=labBaseMapa()
+  DB.lprod=(all||[]).filter(function(x){ return labBaseDe(x.tecnico,mp)===LAB_LOC })
+  try{ return fn() } finally { DB.lprod=all } }
 var LAB_MESN=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro']
 function labPer(){ var hj=ltvISO(new Date())
-  if(LABP.de && LABP.ate && LABP.de<=LABP.ate) return {ini:LABP.de,fim:LABP.ate,mes:null,rot:dbr(LABP.de)+' a '+dbr(LABP.ate),curto:dbr(LABP.de).slice(0,5)+' a '+dbr(LABP.ate).slice(0,5)}
+  if(LABP.de && LABP.ate && LABP.de<=LABP.ate) return {ini:LABP.de,fim:LABP.ate,mes:null,rot:dbr(LABP.de)+' a '+dbr(LABP.ate)+(LAB_LOC?' · '+LAB_LOC_NOME[LAB_LOC]:''),curto:dbr(LABP.de).slice(0,5)+' a '+dbr(LABP.ate).slice(0,5)}
   var M=LABP.mes||hj.slice(0,7), y=+M.slice(0,4), m=+M.slice(5,7)-1, ult=new Date(y,m+1,0).getDate()
-  return {ini:M+'-01',fim:M+'-'+String(ult).padStart(2,'0'),mes:M,rot:LAB_MESN[m]+(y!==new Date().getFullYear()?' '+y:''),curto:LAB_MESN[m]+(y!==new Date().getFullYear()?' '+y:'')} }
+  return {ini:M+'-01',fim:M+'-'+String(ult).padStart(2,'0'),mes:M,rot:LAB_MESN[m]+(y!==new Date().getFullYear()?' '+y:'')+(LAB_LOC?' · '+LAB_LOC_NOME[LAB_LOC]:''),curto:LAB_MESN[m]+(y!==new Date().getFullYear()?' '+y:'')} }
 function labMesAdd(M,n){ var d=new Date(+M.slice(0,4),+M.slice(5,7)-1+n,1); return ltvISO(d).slice(0,7) }
 // meta do período: a meta de cada mês, proporcional aos dias úteis do período dentro do mês
 function labMetaPer(ini,fim){ var t=0, M=ini.slice(0,7)
-  for(var g=0; g<36 && M<=fim.slice(0,7); g++){ var mo=(DB.lmeta||[]).find(function(x){ return x.mes_ano===M }), mt=+(mo&&mo.meta_modulos)||0
+  for(var g=0; g<36 && M<=fim.slice(0,7); g++){ var mo=(DB.lmeta||[]).find(function(x){ return x.mes_ano===M }), mt=labMetaDe(mo)
     if(mt){ var y=+M.slice(0,4), m=+M.slice(5,7)-1, a=M+'-01', b=M+'-'+String(new Date(y,m+1,0).getDate()).padStart(2,'0'), du=ltvUteis(a,b)
       var a2=ini>a?ini:a, b2=fim<b?fim:b; t+= du?mt*ltvUteis(a2,b2)/du:0 }
     M=labMesAdd(M,1) }
@@ -26528,7 +26556,7 @@ function ltvDados(){
   var _dm=labDivMapa(), m2=doMes.reduce(function(a,x){ return a+labM2(x,_dm) },0)
   var MF=P.fim.slice(0,7), meses=[]; for(var j=5;j>=0;j--){ var K=labMesAdd(MF,-j)
     var tot=P2.filter(function(x){ return String(x.data||'').slice(0,7)===K }).reduce(function(a,x){return a+(+x.q_modulos||0)},0)
-    var mt=(DB.lmeta||[]).find(function(x){ return x.mes_ano===K }); meses.push({k:K, l:['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][+K.slice(5,7)-1], v:tot, meta:+(mt&&mt.meta_modulos)||0, atual:j===0}) }
+    var mt=(DB.lmeta||[]).find(function(x){ return x.mes_ano===K }); meses.push({k:K, l:['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][+K.slice(5,7)-1], v:tot, meta:labMetaDe(mt), atual:j===0}) }
   return {M:P.mes||P.fim.slice(0,7), P:P, aberto:aberto, futuro:futuro, ate:ate, keys:keys, cruza:cruza, hoje:hojeIdx+1, ultimo:n, dia:dia, acum:acum, antAc:antAc, ideal:ideal, feito:feito, meta:meta, pct:meta?Math.round(feito/meta*100):0,
     esperado:meta&&du?Math.round(meta*dh/du):0, proj:proj, porDia:porDiaNec, du:du, dh:dh, antMesmoDia:antMesmoDia, antTotal:antTotal, antRot:P.mes?LAB_MESN[+aIni.slice(5,7)-1]:'período anterior',
     hojeMod:deHoje.reduce(function(a,x){return a+(+x.q_modulos||0)},0), tecHoje:Object.keys(tecHoje).length, ativos:ativos.length, mediaDia:dh?feito/dh:0,
@@ -26539,7 +26567,11 @@ function labPerBarHTML(tv){ var P=labPer(), M=P.mes||P.fim.slice(0,7), ms={}, hj
   for(var i=0;i<18;i++) ms[labMesAdd(hjM,-i)]=1
   ;(DB.lprod||[]).forEach(function(x){ var k=String(x.data||'').slice(0,7); if(/^\d{4}-\d{2}$/.test(k)) ms[k]=1 })
   var op=Object.keys(ms).sort().reverse().map(function(k){ return '<option value="'+k+'"'+(P.mes===k?' selected':'')+'>'+LAB_MESN[+k.slice(5,7)-1]+' '+k.slice(0,4)+'</option>' }).join('')
-  if(tv) return '<button class="btn2" onclick="__crud.labPerMes(-1)" title="mês anterior">‹</button><select onchange="__crud.labPerSel(this.value)" style="background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);color:#fff;border-radius:10px;padding:.7vh .6vw;font-size:1.5vh;text-transform:uppercase">'+(P.mes?'':'<option value="" selected>'+esc(P.rot)+'</option>')+op+'</select><button class="btn2" onclick="__crud.labPerMes(1)" title="próximo mês">›</button>'+(P.mes===hjM?'':'<button class="btn2" onclick="__crud.labPerSel(\''+hjM+'\')">MÊS ATUAL</button>')
+  var _loc=['','BSB','SP']
+  var locTV='<select onchange="__crud.labLoc(this.value)" title="localidade" style="background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);color:#fff;border-radius:10px;padding:.7vh .6vw;font-size:1.5vh;text-transform:uppercase">'+_loc.map(function(k){ return '<option value="'+k+'"'+(LAB_LOC===k?' selected':'')+'>'+LAB_LOC_NOME[k]+'</option>' }).join('')+'</select>'
+  var locTab='<span class="eyebrow" style="color:var(--info);margin:0 0 0 10px">LOCALIDADE</span><div style="display:inline-flex;border:1px solid rgba(var(--info-rgb),.35);border-radius:10px;overflow:hidden">'+
+    _loc.map(function(k){ var on=LAB_LOC===k; return '<button type="button" onclick="__crud.labLoc(\''+k+'\')" style="padding:7px 12px;border:0;cursor:pointer;font-weight:800;font-size:var(--fs12);letter-spacing:.04em;'+(on?'background:rgba(var(--info-rgb),.28);color:#fff':'background:transparent;color:var(--mut)')+'">'+LAB_LOC_NOME[k]+'</button>' }).join('')+'</div>'
+  if(tv) return locTV+'<button class="btn2" onclick="__crud.labPerMes(-1)" title="mês anterior">‹</button><select onchange="__crud.labPerSel(this.value)" style="background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);color:#fff;border-radius:10px;padding:.7vh .6vw;font-size:1.5vh;text-transform:uppercase">'+(P.mes?'':'<option value="" selected>'+esc(P.rot)+'</option>')+op+'</select><button class="btn2" onclick="__crud.labPerMes(1)" title="próximo mês">›</button>'+(P.mes===hjM?'':'<button class="btn2" onclick="__crud.labPerSel(\''+hjM+'\')">MÊS ATUAL</button>')
   return '<div class="glass sec" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px;margin-bottom:12px;border-color:rgba(var(--info-rgb),.35)">'+
     '<span class="eyebrow" style="color:var(--info);margin:0">VER DADOS DE</span>'+
     '<button class="btn g" style="padding:7px 12px" onclick="__crud.labPerMes(-1)" title="mês anterior">‹</button>'+
@@ -26547,7 +26579,7 @@ function labPerBarHTML(tv){ var P=labPer(), M=P.mes||P.fim.slice(0,7), ms={}, hj
     '<button class="btn g" style="padding:7px 12px" onclick="__crud.labPerMes(1)" title="próximo mês">›</button>'+
     (P.mes===hjM?'':'<button class="btn g" style="padding:7px 12px" onclick="__crud.labPerSel(\''+hjM+'\')">MÊS ATUAL</button>')+
     '<span class="mini" style="margin-left:8px">ou período:</span><input type="date" id="labp_de" value="'+esc(LABP.de||'')+'"><span class="mini">até</span><input type="date" id="labp_ate" value="'+esc(LABP.ate||'')+'">'+
-    '<button class="btn g" style="padding:7px 12px" onclick="__crud.labPerRange()">Aplicar</button>'+
+    '<button class="btn g" style="padding:7px 12px" onclick="__crud.labPerRange()">Aplicar</button>'+locTab+
     '<div style="flex:1"></div><span class="chip '+(labPerAberto()?'ok':'nt')+'">'+esc(P.rot)+(labPerAberto()?' · EM ANDAMENTO':' · FECHADO')+'</span></div>' }
 /* ===================== HISTÓRICO DE METAS DO LABORATÓRIO (meses passados, gráficos e leitura automática) ===================== */
 var LABH={n:12}
@@ -26560,7 +26592,7 @@ function labHistDados(n){
     var rows=porMes[M]||[], mod=0, px=0, m2=0, tec={}, dias={}
     rows.forEach(function(x){ var q=+x.q_modulos||0; mod+=q; px+=+x.q_pixels||0; m2+=labM2(x,_dm)
       var t=String(x.tecnico||'—').trim().toUpperCase(); tec[t]=(tec[t]||0)+q; dias[String(x.data).slice(0,10)]=1 })
-    var mo=(DB.lmeta||[]).find(function(x){ return x.mes_ano===M }), meta=+(mo&&mo.meta_modulos)||0
+    var mo=(DB.lmeta||[]).find(function(x){ return x.mes_ano===M }), meta=labMetaDe(mo)
     var atual=M===hjM, du=ltvUteis(ini,fim), dh=atual?Math.max(1,ltvUteis(ini,hj)):du
     var top=Object.keys(tec).sort(function(a,b){ return tec[b]-tec[a] })
     L.push({M:M, rot:['JAN','FEV','MAR','ABR','MAI','JUN','JUL','AGO','SET','OUT','NOV','DEZ'][m-1]+'/'+String(y).slice(2), nome:LAB_MESN[m-1]+' '+y, meta:meta, mod:mod, px:px, m2:m2,
@@ -26650,6 +26682,7 @@ function labM2(x,map){ var dv=labDivDe(map||labDivMapa(),x.modelo,x.data); retur
 function labPerAberto(){ var P=labPer(), h=ltvISO(new Date()); return h>=P.ini && h<=P.fim }
 function labPerRedesenha(){ if(document.getElementById('labtv_body')) labTVRender(); if(typeof SETOR!=='undefined' && SETOR==='lab' && typeof viewLab==='function') viewLab() }
 __crud.labPerSel=function(v){ LABP.de=''; LABP.ate=''; LABP.mes=v||null; labPerRedesenha() }
+__crud.labLoc=function(v){ LAB_LOC=(v==='BSB'||v==='SP')?v:''; try{ localStorage.setItem('iled_lab_loc',LAB_LOC) }catch(e){} labPerRedesenha() }
 __crud.labPerMes=function(n){ var P=labPer(); LABP.de=''; LABP.ate=''; LABP.mes=labMesAdd(P.mes||P.ini.slice(0,7),n); labPerRedesenha() }
 __crud.labPerRange=function(){ var a=(document.getElementById('labp_de')||{}).value||'', b=(document.getElementById('labp_ate')||{}).value||''
   if(!a||!b||a>b){ toast('Escolha as duas datas (de e até)',false); return }
@@ -26856,7 +26889,8 @@ __crud.labModoTV=function(){
 }
 function labTVClock(){ var el=document.getElementById('labtv_clock'); if(el) el.textContent=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}) }
 function labTVEsc(e){ if(e.key==='Escape') __crud.labTVSair() }
-function labTVRender(){
+function labTVRender(){ return labComLoc(labTVRenderCore) }
+function labTVRenderCore(){
   var host=document.getElementById('labtv_host'); if(!host)return
   var tela=LABTV.screen
   if(!document.getElementById('labtv_body')){
@@ -26892,6 +26926,9 @@ __crud.labTVSair=function(){ clearTimeout(LABTV.rot); clearInterval(LABTV.ref); 
   var host=document.getElementById('labtv_host'); if(host) host.innerHTML='' }
 
 function viewLab(){
+  if((typeof LABL_MODO!=='undefined' && LABL_MODO==='painel') || (typeof ESC_ATIVO!=='undefined' && ESC_ATIVO==='lab')) return viewLabCore()
+  return labComLoc(viewLabCore) }
+function viewLabCore(){
   if(typeof LABL_MODO!=='undefined' && LABL_MODO==='painel'){ $('#view').innerHTML=lablPainelHTML(); return }
   if(typeof ESC_ATIVO!=='undefined' && ESC_ATIVO==='lab'){ $('#view').innerHTML='<div id="esc_wrap"></div>'; escRender(); return }
   // período escolhido na barra "VER DADOS DE" (mês inteiro ou de/até) — mesma conta do Modo TV
@@ -27120,6 +27157,7 @@ function lfisTecnicos(){
   ;(typeof lablTecnicos==='function'?lablTecnicos():[]).forEach(function(t){ if(t&&t.nome) u[String(t.nome).trim().toUpperCase()]=1 })
   var lim=new Date(); lim.setDate(lim.getDate()-60); var li=lim.toISOString().slice(0,10)
   ;(DB.lprod||[]).forEach(function(x){ var t=String(x.tecnico||'').trim().toUpperCase(); if(t && t!=='—' && String(x.data||'')>=li) u[t]=1 })
+  if(LAB_LOC){ var _mp=labBaseMapa(); return Object.keys(u).filter(function(t){ return labBaseDe(t,_mp)===LAB_LOC }).sort() }
   return Object.keys(u).sort()
 }
 function lfisCalc(){
@@ -31959,7 +31997,7 @@ var UX_HOJE={
     try{
       var M=mesAtual(), doMes=(DB.lprod||[]).filter(function(x){ return String(x.data||'').slice(0,7)===M })
       var feito=doMes.reduce(function(a,x){ return a+(+x.q_modulos||0) },0)
-      var mo=(DB.lmeta||[]).find(function(x){ return x.mes_ano===M }), meta=+(mo&&mo.meta_modulos)||0
+      var mo=(DB.lmeta||[]).find(function(x){ return x.mes_ano===M }), meta=labMetaDe(mo,'')
       var h=new Date(), fim=new Date(h.getFullYear(),h.getMonth()+1,0), ont=new Date(h); ont.setDate(h.getDate()-1)
       var restam=Math.max(diasUteis(h,fim),1)
       necessario=meta?Math.ceil(Math.max(meta-(feito-mod),0)/restam):0
