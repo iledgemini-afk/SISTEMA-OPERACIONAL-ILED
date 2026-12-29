@@ -52,6 +52,54 @@ textarea{resize:vertical}
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.min.js"></script>
 <script>
+/* ===== caixas de confirmação e de digitação DENTRO da página (29/dez/2026) =====
+   Substituem o confirm()/prompt() nativos do navegador (a janelinha cinza "Tem certeza?"), que trava a página,
+   não segue o visual do sistema e não pode ser clicada por automação (Claude no Chrome).
+   uiConfirm(msg[,opc]) → Promise<true|false>   ·   uiPrompt(msg[,padrao][,opc]) → Promise<texto|null>
+   Enter = OK · Esc / clique fora = CANCELAR. Uma caixa por vez (as seguintes esperam na fila). */
+var UI_DLG_FILA=Promise.resolve()
+function uiDlgEsc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c] }) }
+function uiDlgAbre(tipo,msg,padrao,opc){
+  opc=opc||{}
+  return new Promise(function(fim){
+    var ant=document.activeElement
+    var perigo=tipo==='confirm' && /(^|[^a-z])(exclu|apag|remov|descart|substitu|sair|perd|zera|desfaz|limpa|tirar|sem salvar)/i.test(String(msg||''))
+    var ok=opc.ok||(tipo==='prompt'?'OK':(perigo?'SIM, CONFIRMAR':'OK')), no=opc.cancelar||'CANCELAR'
+    var m=document.createElement('div'); m.className='ui-dlg-mask'
+    m.setAttribute('style','position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(4,6,12,.72);z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:20px')
+    m.innerHTML='<div role="dialog" aria-modal="true" style="background:var(--surf,var(--panel,#14161c));color:var(--txt,#eef0f4);border:1px solid var(--bd,var(--line,rgba(255,255,255,.14)));border-top:4px solid '+(perigo?'var(--crit,#ff5c6c)':'var(--red,#e10600)')+';border-radius:16px;max-width:480px;width:100%;box-shadow:0 24px 80px rgba(0,0,0,.6);text-transform:uppercase">'+
+      '<div style="padding:18px 20px 6px;font-weight:800;font-size:var(--fs12,12px);letter-spacing:.08em;color:var(--mut,#9aa3b2)">'+uiDlgEsc(opc.titulo||(tipo==='prompt'?'DIGITE':'CONFIRMAR'))+'</div>'+
+      '<div class="ui-dlg-msg" style="padding:4px 20px 14px;white-space:pre-wrap;line-height:1.45;font-size:var(--fs14,14px);font-weight:600;max-height:55vh;overflow:auto">'+uiDlgEsc(msg)+'</div>'+
+      (tipo==='prompt'?'<div style="padding:0 20px 14px"><input class="ui-dlg-in" type="text" autocomplete="off" style="width:100%;box-sizing:border-box;text-transform:none;font:inherit;font-size:15px;padding:10px 12px;border-radius:10px;border:1px solid var(--bd,var(--line,rgba(255,255,255,.22)));background:var(--field,rgba(255,255,255,.06));color:inherit"></div>':'')+
+      '<div style="display:flex;gap:10px;justify-content:flex-end;padding:12px 20px 18px;border-top:1px solid var(--bd,rgba(255,255,255,.1))">'+
+        '<button type="button" class="btn g ui-dlg-no" style="font:inherit;font-weight:800;font-size:13px;letter-spacing:.04em;padding:10px 18px;border-radius:10px;cursor:pointer;text-transform:uppercase;background:transparent;color:inherit;border:1px solid var(--bd,var(--line,rgba(255,255,255,.22)))">'+uiDlgEsc(no)+'</button>'+
+        '<button type="button" class="btn p ui-dlg-ok" style="font:inherit;font-weight:800;font-size:13px;letter-spacing:.04em;padding:10px 18px;border-radius:10px;cursor:pointer;text-transform:uppercase;border:0;color:#fff;background:'+(perigo?'#c8192f':'linear-gradient(180deg,#ff2b38,#e10600)')+'">'+uiDlgEsc(ok)+'</button></div></div>'
+    var inp=m.querySelector('.ui-dlg-in'); if(inp) inp.value=padrao==null?'':String(padrao)
+    var feito=false
+    function sai(v){ if(feito) return; feito=true; window.removeEventListener('keydown',tecla,true); try{ m.parentNode.removeChild(m) }catch(e){} try{ if(ant&&ant.focus) ant.focus() }catch(e){} fim(v) }
+    function sim(){ sai(tipo==='prompt'?(inp?inp.value:''):true) }
+    function nao(){ sai(tipo==='prompt'?null:false) }
+    function tecla(e){ var k=e.key
+      if(k==='Escape'||k==='Esc'){ e.preventDefault(); e.stopPropagation(); if(e.stopImmediatePropagation) e.stopImmediatePropagation(); nao(); return }
+      if(k==='Enter'){ var t=e.target; if(t&&t.classList&&t.classList.contains('ui-dlg-no')) return; e.preventDefault(); e.stopPropagation(); if(e.stopImmediatePropagation) e.stopImmediatePropagation(); sim(); return }
+      if(k!=='Tab'){ e.stopPropagation(); if(e.stopImmediatePropagation) e.stopImmediatePropagation(); return }   // atalhos da página não disparam com a caixa aberta (digitar no campo continua normal)
+      if(k==='Tab'){ var bs=m.querySelectorAll('input,button'); if(bs.length){ var a=bs[0], z=bs[bs.length-1]
+        if(e.shiftKey&&document.activeElement===a){ e.preventDefault(); z.focus() } else if(!e.shiftKey&&document.activeElement===z){ e.preventDefault(); a.focus() } } } }
+    m.querySelector('.ui-dlg-ok').onclick=sim
+    m.querySelector('.ui-dlg-no').onclick=nao
+    m.addEventListener('mousedown',function(e){ if(e.target===m) m.__fora=true })
+    m.addEventListener('click',function(e){ if(e.target===m && m.__fora) nao(); m.__fora=false })
+    window.addEventListener('keydown',tecla,true)
+    ;(document.body||document.documentElement).appendChild(m)
+    setTimeout(function(){ try{ if(inp){ inp.focus(); inp.select() } else m.querySelector('.ui-dlg-ok').focus() }catch(e){} },30)
+  })
+}
+function uiDlgFila(f){ var p=UI_DLG_FILA.then(f,f); UI_DLG_FILA=p.then(function(){},function(){}); return p }
+function uiConfirm(msg,opc){ return uiDlgFila(function(){ return uiDlgAbre('confirm',msg,null,opc) }) }
+function uiPrompt(msg,padrao,opc){ return uiDlgFila(function(){ return uiDlgAbre('prompt',msg,padrao,opc) }) }
+window.uiConfirm=uiConfirm; window.uiPrompt=uiPrompt
+
+
 var SB_URL="https://bmgwnoulgthejfjxqugw.supabase.co"
 var SB_KEY="sb_publishable_ya-Eb1L5tsbvC1YF8iYQ-A_ML-ZC8Ef"
 var sb=null
@@ -155,7 +203,7 @@ function render(){
 function setTipo(t){ C.tipo=t; render() }
 function addItem(){ var u=C.itens[C.itens.length-1]||novoItem(), it=novoItem(); it.tipoItem=u.tipoItem; it.situacao=u.situacao; C.itens.push(it); window._erro=''; render()
   setTimeout(function(){ var cs=document.querySelectorAll('.card.item'), c=cs[cs.length-1]; if(c){ if(c.scrollIntoView) c.scrollIntoView({behavior:'smooth',block:'center'}); var inp=c.querySelector('input'); if(inp) inp.focus() } },60) }
-function remItem(k){ var it=C.itens[k]; if(!itemVazio(it) && !confirm('Remover o modelo '+(k+1)+(it.modelo?' ('+it.modelo+')':'')+'?')) return; C.itens.splice(k,1); if(!C.itens.length) C.itens.push(novoItem()); render() }
+async function remItem(k){ var it=C.itens[k]; if(!itemVazio(it) && !(await uiConfirm('Remover o modelo '+(k+1)+(it.modelo?' ('+it.modelo+')':'')+'?'))) return; C.itens.splice(k,1); if(!C.itens.length) C.itens.push(novoItem()); render() }
 function totTexto(){ var v=C.itens.filter(function(it){return !itemVazio(it)}), m=v.reduce(function(a,it){return a+(+it.q_modulos||0)},0)
   return v.length>1?v.length+' modelos nesta produção · '+m+' módulos/placas no total':'Fez mais de um modelo? Adicione todos antes de enviar.' }
 function totItens(){ var e=document.getElementById('tot_itens'); if(e) e.textContent=totTexto() }

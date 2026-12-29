@@ -252,6 +252,54 @@ td.r,th.r{text-align:right}
 <input type="file" id="fileIn" accept=".iledgrid,.json" style="display:none">
 <input type="file" id="imgIn" accept="image/*" style="display:none">
 <script>
+/* ===== caixas de confirmação e de digitação DENTRO da página (29/dez/2026) =====
+   Substituem o confirm()/prompt() nativos do navegador (a janelinha cinza "Tem certeza?"), que trava a página,
+   não segue o visual do sistema e não pode ser clicada por automação (Claude no Chrome).
+   uiConfirm(msg[,opc]) → Promise<true|false>   ·   uiPrompt(msg[,padrao][,opc]) → Promise<texto|null>
+   Enter = OK · Esc / clique fora = CANCELAR. Uma caixa por vez (as seguintes esperam na fila). */
+var UI_DLG_FILA=Promise.resolve()
+function uiDlgEsc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c] }) }
+function uiDlgAbre(tipo,msg,padrao,opc){
+  opc=opc||{}
+  return new Promise(function(fim){
+    var ant=document.activeElement
+    var perigo=tipo==='confirm' && /(^|[^a-z])(exclu|apag|remov|descart|substitu|sair|perd|zera|desfaz|limpa|tirar|sem salvar)/i.test(String(msg||''))
+    var ok=opc.ok||(tipo==='prompt'?'OK':(perigo?'SIM, CONFIRMAR':'OK')), no=opc.cancelar||'CANCELAR'
+    var m=document.createElement('div'); m.className='ui-dlg-mask'
+    m.setAttribute('style','position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(4,6,12,.72);z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:20px')
+    m.innerHTML='<div role="dialog" aria-modal="true" style="background:var(--surf,var(--panel,#14161c));color:var(--txt,#eef0f4);border:1px solid var(--bd,var(--line,rgba(255,255,255,.14)));border-top:4px solid '+(perigo?'var(--crit,#ff5c6c)':'var(--red,#e10600)')+';border-radius:16px;max-width:480px;width:100%;box-shadow:0 24px 80px rgba(0,0,0,.6);text-transform:uppercase">'+
+      '<div style="padding:18px 20px 6px;font-weight:800;font-size:var(--fs12,12px);letter-spacing:.08em;color:var(--mut,#9aa3b2)">'+uiDlgEsc(opc.titulo||(tipo==='prompt'?'DIGITE':'CONFIRMAR'))+'</div>'+
+      '<div class="ui-dlg-msg" style="padding:4px 20px 14px;white-space:pre-wrap;line-height:1.45;font-size:var(--fs14,14px);font-weight:600;max-height:55vh;overflow:auto">'+uiDlgEsc(msg)+'</div>'+
+      (tipo==='prompt'?'<div style="padding:0 20px 14px"><input class="ui-dlg-in" type="text" autocomplete="off" style="width:100%;box-sizing:border-box;text-transform:none;font:inherit;font-size:15px;padding:10px 12px;border-radius:10px;border:1px solid var(--bd,var(--line,rgba(255,255,255,.22)));background:var(--field,rgba(255,255,255,.06));color:inherit"></div>':'')+
+      '<div style="display:flex;gap:10px;justify-content:flex-end;padding:12px 20px 18px;border-top:1px solid var(--bd,rgba(255,255,255,.1))">'+
+        '<button type="button" class="btn g ui-dlg-no" style="font:inherit;font-weight:800;font-size:13px;letter-spacing:.04em;padding:10px 18px;border-radius:10px;cursor:pointer;text-transform:uppercase;background:transparent;color:inherit;border:1px solid var(--bd,var(--line,rgba(255,255,255,.22)))">'+uiDlgEsc(no)+'</button>'+
+        '<button type="button" class="btn p ui-dlg-ok" style="font:inherit;font-weight:800;font-size:13px;letter-spacing:.04em;padding:10px 18px;border-radius:10px;cursor:pointer;text-transform:uppercase;border:0;color:#fff;background:'+(perigo?'#c8192f':'linear-gradient(180deg,#ff2b38,#e10600)')+'">'+uiDlgEsc(ok)+'</button></div></div>'
+    var inp=m.querySelector('.ui-dlg-in'); if(inp) inp.value=padrao==null?'':String(padrao)
+    var feito=false
+    function sai(v){ if(feito) return; feito=true; window.removeEventListener('keydown',tecla,true); try{ m.parentNode.removeChild(m) }catch(e){} try{ if(ant&&ant.focus) ant.focus() }catch(e){} fim(v) }
+    function sim(){ sai(tipo==='prompt'?(inp?inp.value:''):true) }
+    function nao(){ sai(tipo==='prompt'?null:false) }
+    function tecla(e){ var k=e.key
+      if(k==='Escape'||k==='Esc'){ e.preventDefault(); e.stopPropagation(); if(e.stopImmediatePropagation) e.stopImmediatePropagation(); nao(); return }
+      if(k==='Enter'){ var t=e.target; if(t&&t.classList&&t.classList.contains('ui-dlg-no')) return; e.preventDefault(); e.stopPropagation(); if(e.stopImmediatePropagation) e.stopImmediatePropagation(); sim(); return }
+      if(k!=='Tab'){ e.stopPropagation(); if(e.stopImmediatePropagation) e.stopImmediatePropagation(); return }   // atalhos da página não disparam com a caixa aberta (digitar no campo continua normal)
+      if(k==='Tab'){ var bs=m.querySelectorAll('input,button'); if(bs.length){ var a=bs[0], z=bs[bs.length-1]
+        if(e.shiftKey&&document.activeElement===a){ e.preventDefault(); z.focus() } else if(!e.shiftKey&&document.activeElement===z){ e.preventDefault(); a.focus() } } } }
+    m.querySelector('.ui-dlg-ok').onclick=sim
+    m.querySelector('.ui-dlg-no').onclick=nao
+    m.addEventListener('mousedown',function(e){ if(e.target===m) m.__fora=true })
+    m.addEventListener('click',function(e){ if(e.target===m && m.__fora) nao(); m.__fora=false })
+    window.addEventListener('keydown',tecla,true)
+    ;(document.body||document.documentElement).appendChild(m)
+    setTimeout(function(){ try{ if(inp){ inp.focus(); inp.select() } else m.querySelector('.ui-dlg-ok').focus() }catch(e){} },30)
+  })
+}
+function uiDlgFila(f){ var p=UI_DLG_FILA.then(f,f); UI_DLG_FILA=p.then(function(){},function(){}); return p }
+function uiConfirm(msg,opc){ return uiDlgFila(function(){ return uiDlgAbre('confirm',msg,null,opc) }) }
+function uiPrompt(msg,padrao,opc){ return uiDlgFila(function(){ return uiDlgAbre('prompt',msg,padrao,opc) }) }
+window.uiConfirm=uiConfirm; window.uiPrompt=uiPrompt
+
+
 /* =====================================================================
    ILED GRID — sistema de projeto de telas de LED · ILED Produções
    Um arquivo só (GitHub Pages). Sem servidor: projeto salvo no navegador
@@ -713,12 +761,12 @@ var Cenas={
   pinta:function(){ var s=$('#h_cena'); if(!s) return
     s.innerHTML='<option value="-1">'+(P.cenas.length?'— ESCOLHA UMA CENA —':'NENHUMA CENA SALVA')+'</option>'+P.cenas.map(function(c,i){ return opt(i,c.nome,P.cenaAtiva) }).join('')+'<optgroup label="EXEMPLOS PRONTOS">'+EXEMPLOS.map(function(x,i){ return '<option value="ex:'+i+'">📦 '+x.nome+'</option>' }).join('')+'</optgroup>' },
   foto:function(){ var o=clone(P); delete o.cenas; delete o.cenaAtiva; return o },
-  salvar:function(){ var i=P.cenaAtiva, nome
-    if(i>=0&&P.cenas[i]&&confirm('Atualizar a cena "'+P.cenas[i].nome+'" com o estado atual?\n(Cancelar = criar uma cena nova)')){ P.cenas[i].dados=this.foto(); Hist.commit(); toast('Cena atualizada'); return }
-    nome=prompt('Nome da cena:','CENA '+(P.cenas.length+1)); if(!nome) return
+  salvar:async function(){ var i=P.cenaAtiva, nome
+    if(i>=0&&P.cenas[i]&&(await uiConfirm('Atualizar a cena "'+P.cenas[i].nome+'" com o estado atual?\n(Cancelar = criar uma cena nova)'))){ P.cenas[i].dados=this.foto(); Hist.commit(); toast('Cena atualizada'); return }
+    nome=(await uiPrompt('Nome da cena:','CENA '+(P.cenas.length+1))); if(!nome) return
     P.cenas.push({nome:nome.toUpperCase(),dados:this.foto()}); P.cenaAtiva=P.cenas.length-1; Hist.commit(); this.pinta(); toast('Cena salva') },
-  renomear:function(){ var i=P.cenaAtiva; if(!(i>=0&&P.cenas[i])){ toast('Escolha uma cena',false); return } var n=prompt('Novo nome:',P.cenas[i].nome); if(!n) return; P.cenas[i].nome=n.toUpperCase(); Hist.commit(); this.pinta() },
-  apagar:function(){ var i=P.cenaAtiva; if(!(i>=0&&P.cenas[i])){ toast('Escolha uma cena',false); return } if(!confirm('Apagar a cena "'+P.cenas[i].nome+'"?')) return; P.cenas.splice(i,1); P.cenaAtiva=-1; Hist.commit(); this.pinta() },
+  renomear:async function(){ var i=P.cenaAtiva; if(!(i>=0&&P.cenas[i])){ toast('Escolha uma cena',false); return } var n=(await uiPrompt('Novo nome:',P.cenas[i].nome)); if(!n) return; P.cenas[i].nome=n.toUpperCase(); Hist.commit(); this.pinta() },
+  apagar:async function(){ var i=P.cenaAtiva; if(!(i>=0&&P.cenas[i])){ toast('Escolha uma cena',false); return } if(!(await uiConfirm('Apagar a cena "'+P.cenas[i].nome+'"?'))) return; P.cenas.splice(i,1); P.cenaAtiva=-1; Hist.commit(); this.pinta() },
   abrir:function(i){ if(/^ex:/.test(String(i))){ var ex=+String(i).slice(3); this.pinta(); Exemplos.abrir(ex); return } i=+i; if(!(i>=0&&P.cenas[i])){ P.cenaAtiva=-1; return } var c=P.cenas, d=clone(c[i].dados); d.cenas=c; d.cenaAtiva=i; P=migra(d); UI.sel=0; Hist.commit(); App.render(true); toast('Cena "'+c[i].nome+'" aberta') }
 }
 
@@ -880,7 +928,7 @@ var ListaMat={
   texto:function(){ var R=this.R||lmCalcula(), L=['LISTA DE MATERIAL · '+(P.nome||'PROJETO')+(P.evento?' · '+P.evento:'')]
     R.paineis.forEach(function(p){ L.push(p.desc+'\t'+p.qtd+' + '+p.backup+' backup = '+(p.qtd+p.backup)+'\t'+p.cases+' case(s)') })
     R.ordem.forEach(function(k){ L.push(R.Q[k].desc+'\t'+R.Q[k].qtd) }); return L.join('\n') },
-  copiar:function(){ var t=this.texto(); try{ navigator.clipboard.writeText(t).then(function(){ toast('Lista copiada') },function(){ prompt('Copie:',t) }) }catch(e){ prompt('Copie:',t) } },
+  copiar:async function(){ var t=this.texto(); try{ navigator.clipboard.writeText(t).then(function(){ toast('Lista copiada') },async function(){ (await uiPrompt('Copie:',t)) }) }catch(e){ (await uiPrompt('Copie:',t)) } },
   imprimir:function(){ var w=window.open('','_blank'); if(!w){ toast('Libere pop-ups para imprimir',false); return }
     var R=this.R||lmCalcula(), porS={}; LM_SETORES.forEach(function(s){ porS[s]=[] })
     R.paineis.forEach(function(p){ porS['PAINEL DE LED'].push([p.desc,p.qtd+' + '+p.backup+' = '+(p.qtd+p.backup)+' · '+p.cases+' CASE(S)']) })
@@ -970,7 +1018,7 @@ var App={_tabAtual:null,
     if((e.ctrlKey||e.metaKey)&&k==='s'){ e.preventDefault(); App.salvarArquivo(); return }
     var M=App.mod(); if(M&&M.tecla) M.tecla(e)
   },
-  novo:function(){ if(!confirm('Começar um projeto novo? O atual fica salvo só se você tiver salvo o arquivo.')) return; P=projetoNovo(); UI.sel=0; UI.cv.init=false; Hist.base(); Store.grava(); App.render(true); toast('Projeto novo') },
+  novo:async function(){ if(!(await uiConfirm('Começar um projeto novo? O atual fica salvo só se você tiver salvo o arquivo.'))) return; P=projetoNovo(); UI.sel=0; UI.cv.init=false; Hist.base(); Store.grava(); App.render(true); toast('Projeto novo') },
   abrir:function(){ $('#fileIn').click() },
   lerArquivo:function(f){ var rd=new FileReader(); rd.onload=function(){ try{ var o=JSON.parse(rd.result); if(!o||!o.telas) throw new Error('arquivo não é um projeto ILED GRID'); P=migra(o); UI.sel=0; UI.cv.init=false; Hist.base(); Store.grava(); App.render(true); toast('Projeto "'+(P.nome||f.name)+'" aberto') }catch(e){ toast('Não abriu: '+e.message,false) } }; rd.readAsText(f) },
   // FPS = quadros realmente desenhados por segundo (mapa, 3D, grid, desenho). Sem laço próprio: parado, o programa não gasta processador.
@@ -987,12 +1035,12 @@ var App={_tabAtual:null,
         '<div class="row" style="margin-top:12px;align-items:end"><div class="f"><label>PASTA (EVENTO / CLIENTE)</label><input id="lb_pasta" list="lb_pl" value="'+esc(filtro||P.evento||'')+'"><datalist id="lb_pl">'+Object.keys(pastas).map(function(p){ return '<option value="'+esc(p)+'">' }).join('')+'</datalist></div><button class="btn p" id="lb_salva">SALVAR O PROJETO ATUAL AQUI</button><button class="btn" id="lb_x">FECHAR</button></div>'+
         '<div class="hint" style="margin-top:8px">A BIBLIOTECA FICA NESTE NAVEGADOR. PARA OUTRO COMPUTADOR, USE SALVAR ARQUIVO .ILEDGRID.</div></div>'
       m.querySelectorAll('[data-p]').forEach(function(b){ b.onclick=function(){ filtro=b.getAttribute('data-p'); pinta() } })
-      m.querySelectorAll('[data-a]').forEach(function(b){ b.onclick=function(){ var p=App.lib().filter(function(x){ return String(x.id)===b.getAttribute('data-a') })[0]; if(!p) return; if(!confirm('Abrir "'+(p.nome||'')+'"? O projeto atual continua salvo só se estiver na biblioteca ou em arquivo.')) return; P=migra(JSON.parse(p.json)); UI.sel=0; UI.cv.init=false; Hist.base(); Store.grava(); m.remove(); App.render(true); toast('Projeto aberto') } })
-      m.querySelectorAll('[data-m]').forEach(function(b){ b.onclick=function(){ var L=App.lib(), p=L.filter(function(x){ return String(x.id)===b.getAttribute('data-m') })[0]; var n=prompt('Mover para a pasta:',p.pasta||''); if(n==null) return; p.pasta=n.toUpperCase(); localStorage.setItem('iledgrid_lib',JSON.stringify(L)); pinta() } })
-      m.querySelectorAll('[data-x]').forEach(function(b){ b.onclick=function(){ var L=App.lib(), p=L.filter(function(x){ return String(x.id)===b.getAttribute('data-x') })[0]; if(!confirm('Tirar "'+(p.nome||'')+'" da biblioteca?')) return; localStorage.setItem('iledgrid_lib',JSON.stringify(L.filter(function(x){ return x!==p }))); pinta() } })
+      m.querySelectorAll('[data-a]').forEach(function(b){ b.onclick=async function(){ var p=App.lib().filter(function(x){ return String(x.id)===b.getAttribute('data-a') })[0]; if(!p) return; if(!(await uiConfirm('Abrir "'+(p.nome||'')+'"? O projeto atual continua salvo só se estiver na biblioteca ou em arquivo.'))) return; P=migra(JSON.parse(p.json)); UI.sel=0; UI.cv.init=false; Hist.base(); Store.grava(); m.remove(); App.render(true); toast('Projeto aberto') } })
+      m.querySelectorAll('[data-m]').forEach(function(b){ b.onclick=async function(){ var L=App.lib(), p=L.filter(function(x){ return String(x.id)===b.getAttribute('data-m') })[0]; var n=(await uiPrompt('Mover para a pasta:',p.pasta||'')); if(n==null) return; p.pasta=n.toUpperCase(); localStorage.setItem('iledgrid_lib',JSON.stringify(L)); pinta() } })
+      m.querySelectorAll('[data-x]').forEach(function(b){ b.onclick=async function(){ var L=App.lib(), p=L.filter(function(x){ return String(x.id)===b.getAttribute('data-x') })[0]; if(!(await uiConfirm('Tirar "'+(p.nome||'')+'" da biblioteca?'))) return; localStorage.setItem('iledgrid_lib',JSON.stringify(L.filter(function(x){ return x!==p }))); pinta() } })
       m.querySelector('#lb_x').onclick=function(){ m.remove() }
-      m.querySelector('#lb_salva').onclick=function(){ var pasta=(m.querySelector('#lb_pasta').value||'SEM PASTA').toUpperCase(), L=App.lib(), ex=P._libId?L.filter(function(x){ return x.id===P._libId })[0]:null
-        if(!P.nome){ var n=prompt('Nome do projeto:',''); if(!n) return; P.nome=n.toUpperCase(); var h=$('#h_nome'); if(h) h.value=P.nome }
+      m.querySelector('#lb_salva').onclick=async function(){ var pasta=(m.querySelector('#lb_pasta').value||'SEM PASTA').toUpperCase(), L=App.lib(), ex=P._libId?L.filter(function(x){ return x.id===P._libId })[0]:null
+        if(!P.nome){ var n=(await uiPrompt('Nome do projeto:','')); if(!n) return; P.nome=n.toUpperCase(); var h=$('#h_nome'); if(h) h.value=P.nome }
         if(!ex){ P._libId=String(Date.now()); ex={id:P._libId}; L.push(ex) }
         ex.nome=P.nome; ex.pasta=pasta; ex.telas=P.telas.length; ex.data=new Date().toISOString(); ex.json=JSON.stringify(P)
         try{ localStorage.setItem('iledgrid_lib',JSON.stringify(L)); toast('Salvo na pasta '+pasta); filtro=pasta; pinta() }catch(e){ toast('Sem espaço no navegador — use SALVAR ARQUIVO',false) } } }
@@ -1519,9 +1567,9 @@ var Mapa={
     if(T.entrada==='m') this.recalcMetros()
     App.muda(); this.atualizar() },
   virouCustom:function(){ var T=this.T(); if(T.gab.modelo!=='CUSTOM'&&String(T.gab.modelo).indexOf('LIB:')!==0){ T.gab.modelo='CUSTOM'; T.gab.label='PERSONALIZADO ('+T.gab.label+')' } },
-  libSalvar:function(){ var T=this.T(), n=prompt('Nome do gabinete na biblioteca:',T.gab.label); if(!n) return
+  libSalvar:async function(){ var T=this.T(), n=(await uiPrompt('Nome do gabinete na biblioteca:',T.gab.label)); if(!n) return
     var L=gabLib(), g=clone(T.gab); g.label=n.toUpperCase(); L.push(g); try{ localStorage.setItem('iledgrid_gabs',JSON.stringify(L)) }catch(e){}; T.gab.modelo='LIB:'+(L.length-1); T.gab.label=g.label; Hist.commit(); this.atualizar(); toast('Gabinete salvo na biblioteca') },
-  libApagar:function(){ var T=this.T(), i=+String(T.gab.modelo).slice(4), L=gabLib(); if(!L[i]) return; if(!confirm('Tirar "'+L[i].label+'" da biblioteca? (as telas continuam com a cópia)')) return
+  libApagar:async function(){ var T=this.T(), i=+String(T.gab.modelo).slice(4), L=gabLib(); if(!L[i]) return; if(!(await uiConfirm('Tirar "'+L[i].label+'" da biblioteca? (as telas continuam com a cópia)'))) return
     L.splice(i,1); try{ localStorage.setItem('iledgrid_gabs',JSON.stringify(L)) }catch(e){}; T.gab.modelo='CUSTOM'; Hist.commit(); this.atualizar() },
   entrada:function(v){ var T=this.T(), c=calcTela(T); T.entrada=v; if(v==='m'){ T.largM=String(c.wM); T.altM=String(c.hM) } Hist.commit(); this.atualizar() },
   gira:function(a){ var T=this.T(); if(T.lock){ toast('Tela travada',false); return } T.rot=a; App.muda(); this.atualizar() },
@@ -1543,7 +1591,7 @@ var Mapa={
   direcao:function(eixo,v){ var T=this.T(); T.dir[eixo]=v; Hist.commit(); this.atualizar() },
   cor:function(i){ var L=mselN()>1?mselLista():[UI.sel]; L.forEach(function(k){ var T=P.telas[k]; if(T){ T.cor=i; delete T.corCustom } }); App.muda(); this.atualizar() },
   corCustom:function(hx){ var L=mselN()>1?mselLista():[UI.sel]; L.forEach(function(k){ var T=P.telas[k]; if(T) T.corCustom=hx }); App.muda(); this.atualizar() },
-  canvasGab:function(){ var T=this.T(), b=canvasBounds(), n=prompt('Canvas em gabinetes (COLUNAS x LINHAS) do gabinete '+T.gab.resW+'×'+T.gab.resH+':',Math.ceil(b.w/T.gab.resW)+'x'+Math.ceil(b.h/T.gab.resH)); if(!n) return
+  canvasGab:async function(){ var T=this.T(), b=canvasBounds(), n=(await uiPrompt('Canvas em gabinetes (COLUNAS x LINHAS) do gabinete '+T.gab.resW+'×'+T.gab.resH+':',Math.ceil(b.w/T.gab.resW)+'x'+Math.ceil(b.h/T.gab.resH))); if(!n) return
     var m=/(\d+)\s*[x×*]\s*(\d+)/i.exec(n); if(!m){ toast('Use o formato 12x7',false); return } P.canvas.auto=false; P.canvas.w=+m[1]*T.gab.resW; P.canvas.h=+m[2]*T.gab.resH; App.muda(); this.atualizar() },
   remSobras:function(){ var b=canvasBounds(); P.canvas.w=b.w; P.canvas.h=b.h; App.muda(); this.atualizar(); toast('Canvas ajustado às telas: '+b.w+' × '+b.h) },
   religa:function(){ var T=this.T(); T.off={}; App.muda(); this.atualizar() },
@@ -1561,10 +1609,10 @@ var Mapa={
     var dir=-1e9; P.telas.forEach(function(o){ dir=Math.max(dir,(+o.p3d.x||0)+calcTela(o).wM/2) }); if(P.telas.length){ t.p3d.x=Math.round((dir+1+calcTela(t).wM/2)*100)/100; t.p3d.z=P.telas[0].p3d.z; t.p3d.elev=P.telas[0].p3d.elev }
     P.telas.push(t); UI.sel=P.telas.length-1; App.muda(); App.render(); Ws.ajustar() },
   duplicar:function(){ if(mselN()>1){ var c=UI.clip; this.copia(true); this.cola(); UI.clip=c; return } var T=this.T(); if(!T) return; var t=clone(T); t.id=uid(); t.nome=T.nome+' (CÓPIA)'; var c=telaDim(T); t.x=T.x+c.w; t.p3d.x=T.p3d.x+calcTela(T).wM+1; t.cor=corProx(T.cor,1); P.telas.splice(UI.sel+1,0,t); UI.sel++; App.muda(); App.render(); Ws.ajustar() },
-  excluir:function(){ var L=mselLista(); if(L.length>1){ if(L.length>=P.telas.length){ toast('O projeto precisa de ao menos uma tela',false); return }
-      if(!confirm('Excluir as '+L.length+' telas selecionadas com o cabeamento delas?')) return
+  excluir:async function(){ var L=mselLista(); if(L.length>1){ if(L.length>=P.telas.length){ toast('O projeto precisa de ao menos uma tela',false); return }
+      if(!(await uiConfirm('Excluir as '+L.length+' telas selecionadas com o cabeamento delas?'))) return
       L.sort(function(a,b){ return b-a }).forEach(function(i){ P.telas.splice(i,1) }); UI.msel={}; UI.sel=Math.max(0,Math.min(L[L.length-1],P.telas.length-1)); App.muda(); App.render(); return }
-    if(P.telas.length<=1){ toast('O projeto precisa de ao menos uma tela',false); return } var T=this.T(); if(!confirm('Excluir a tela "'+T.nome+'" com o cabeamento dela?')) return; P.telas.splice(UI.sel,1); UI.sel=Math.max(0,UI.sel-1); App.muda(); App.render() },
+    if(P.telas.length<=1){ toast('O projeto precisa de ao menos uma tela',false); return } var T=this.T(); if(!(await uiConfirm('Excluir a tela "'+T.nome+'" com o cabeamento dela?'))) return; P.telas.splice(UI.sel,1); UI.sel=Math.max(0,UI.sel-1); App.muda(); App.render() },
   // ---- mouse ----
   down:function(h,e,p){
     var soma=!!(e&&(e.ctrlKey||e.metaKey||e.shiftKey))
@@ -1670,12 +1718,12 @@ function Editor(camada){
     liga:function(){ var T=this.T(), self=this; if(!T) return; var S=this.S(T)
       var e=$('#cb_int'); if(e) e.onchange=function(){ if(S.modo==='manual'){ toast('Vale para o modo automático e para a cobrinha') } S.cfg.inteiras=e.checked; App.muda(); self.atualizar() }
       if(this.liga2) this.liga2(T) },
-    preset:function(i){ var T=this.T(), S=this.S(T), p=PRESETS[i]
-      if(S.modo==='manual'&&Object.keys(S.assign).length&&!confirm('Aplicar o padrão apaga o cabeamento manual desta tela. Continuar?')) return
+    preset:async function(i){ var T=this.T(), S=this.S(T), p=PRESETS[i]
+      if(S.modo==='manual'&&Object.keys(S.assign).length&&!(await uiConfirm('Aplicar o padrão apaga o cabeamento manual desta tela. Continuar?'))) return
       S.cfg.inicio=p.inicio; S.cfg.orient=p.orient; S.cfg.padrao=p.padrao; S.modo='auto'; S.assign={}; S.seq={}; S.ativo=0; App.muda(); this.atualizar() },
-    modo:function(m){ var T=this.T(), S=this.S(T)
+    modo:async function(m){ var T=this.T(), S=this.S(T)
       if(m==='manual') this.paraManual(T)
-      else { if(Object.keys(S.assign).length&&!confirm('Voltar ao automático descarta o cabeamento manual desta tela. Continuar?')) return; S.modo='auto'; S.assign={}; S.seq={}; S.ativo=0 }
+      else { if(Object.keys(S.assign).length&&!(await uiConfirm('Voltar ao automático descarta o cabeamento manual desta tela. Continuar?'))) return; S.modo='auto'; S.assign={}; S.seq={}; S.ativo=0 }
       App.muda(); this.atualizar() },
     paraManual:function(T){ var S=this.S(T); if(S.modo==='manual') return; var R=this.R(T); S.assign={}; S.seq={}
       R.grupos.forEach(function(g){ g.cells.forEach(function(p,o){ var k=p[0]+'_'+p[1]; S.assign[k]=g.n; S.seq[k]=o+1 }) }); S.modo='manual'; S.ativo=Math.max(0,R.grupos.length-1) },
@@ -1698,7 +1746,7 @@ function Editor(camada){
     novo:function(){ var T=this.T(), S=this.S(T); this.paraManual(T); S.ativo=this.maxG(S)+1; this._avisou=false; App.muda(); this.atualizar() },
     desfaz:function(){ var T=this.T(), S=this.S(T); if(S.modo!=='manual'){ toast('Está no automático — escolha MANUAL para editar',false); return } var u=this.ultimo(S,S.ativo); if(u){ delete S.assign[u]; delete S.seq[u] } App.muda(); this.atualizar() },
     limpaGrupo:function(){ var T=this.T(), S=this.S(T); this.paraManual(T); Object.keys(S.assign).forEach(function(k){ if(S.assign[k]===S.ativo){ delete S.assign[k]; delete S.seq[k] } }); App.muda(); this.atualizar() },
-    limpaTudo:function(){ var T=this.T(), S=this.S(T); if(!confirm('Limpar todo o cabeamento '+(camada==='sig'?'de sinal':'de energia')+' da tela "'+T.nome+'"?')) return; S.modo='manual'; S.assign={}; S.seq={}; S.ativo=0; App.muda(); this.atualizar() },
+    limpaTudo:async function(){ var T=this.T(), S=this.S(T); if(!(await uiConfirm('Limpar todo o cabeamento '+(camada==='sig'?'de sinal':'de energia')+' da tela "'+T.nome+'"?'))) return; S.modo='manual'; S.assign={}; S.seq={}; S.ativo=0; App.muda(); this.atualizar() },
     down:function(h,e,p){ var soma=!!(e&&(e.ctrlKey||e.metaKey||e.shiftKey))
       if(h.ti<0) return soma?caixaInicio(p,e):null
       if(soma){ mselToggle(h.ti); UI.cobra=null; App.render(); return {tipo:'nada'} }
@@ -2994,7 +3042,7 @@ var Des={sel:null,drag:null,off:0,raf:0,
           else { pg.links=pg.links.filter(function(L){ return !(L.para.n===bn&&L.para.p===bp)&&!(L.de.n===d.n&&L.de.p===d.p) }); pg.links.push({id:uid(),de:{n:d.n,p:d.p},para:{n:bn,p:bp},t:d.t}); Hist.commit() } }
         self.leve() } }))
     svg.addEventListener('wheel',function(e){ e.preventDefault(); var r=svg.getBoundingClientRect(); self.zoom(e.deltaY<0?1.12:1/1.12,e.clientX-r.left,e.clientY-r.top) },{passive:false})
-    svg.addEventListener('dblclick',function(e){ var g=e.target.closest?e.target.closest('.dnode'):null; if(!g) return; var n=desNode(pag(),g.getAttribute('data-n')); if(n.tipo==='nota'){ var t=prompt('Texto da nota:',n.txt); if(t!=null){ n.txt=t; Hist.commit(); self.atualizar() } return } var nm=prompt('Nome:',n.nome); if(nm){ n.nome=nm.toUpperCase(); Hist.commit(); self.atualizar() } }) },
+    svg.addEventListener('dblclick',async function(e){ var g=e.target.closest?e.target.closest('.dnode'):null; if(!g) return; var n=desNode(pag(),g.getAttribute('data-n')); if(n.tipo==='nota'){ var t=(await uiPrompt('Texto da nota:',n.txt)); if(t!=null){ n.txt=t; Hist.commit(); self.atualizar() } return } var nm=(await uiPrompt('Nome:',n.nome)); if(nm){ n.nome=nm.toUpperCase(); Hist.commit(); self.atualizar() } }) },
   tecla:function(e){ if((e.key==='Delete'||e.key==='Backspace')&&this.sel){ e.preventDefault(); this.apaga() }
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='d'&&this.sel){ e.preventDefault(); this.duplica() } },
   foto:function(){ var n=desNode(pag(),this.sel), self=this, inp=$('#imgIn'); if(!n) return; inp.onchange=function(){ var f=inp.files[0]; inp.value=''; if(!f) return; var rd=new FileReader(); rd.onload=function(){ var im=new Image(); im.onload=function(){ var s=Math.min(1,240/Math.max(im.width,im.height)), c=document.createElement('canvas'); c.width=Math.round(im.width*s); c.height=Math.round(im.height*s); c.getContext('2d').drawImage(im,0,0,c.width,c.height); n.fotoImg=c.toDataURL('image/png'); Hist.commit(); self.atualizar() }; im.src=rd.result }; rd.readAsDataURL(f) }; inp.click() },
@@ -3002,22 +3050,22 @@ var Des={sel:null,drag:null,off:0,raf:0,
   zoom:function(f,sx,sy){ var v=pag().view, z=cl(v.z*f,0.15,4), r=$('#de_svg').getBoundingClientRect(); if(sx==null){ sx=r.width/2; sy=r.height/2 } v.x=sx-(sx-v.x)*z/v.z; v.y=sy-(sy-v.y)*z/v.z; v.z=z; this.pinta() },
   centra:function(){ var pg=pag(), bb=desBBox(pg), r=$('#de_svg').getBoundingClientRect(), z=cl(Math.min((r.width-60)/bb.w,(r.height-60)/bb.h),0.15,1.5); pg.view={z:z,x:(r.width-bb.w*z)/2-bb.x*z,y:(r.height-bb.h*z)/2-bb.y*z}; this.pinta(); var zt=$('#de_tb .ztxt'); if(zt) zt.textContent=Math.round(z*100)+'%' },
   livre:function(){ var pg=pag(), v=pg.view, r=$('#de_svg').getBoundingClientRect(); return {x:Math.round(((r.width/2-v.x)/v.z-100)/10)*10+(pg.nodes.length%5)*20,y:Math.round(((r.height/2-v.y)/v.z-60)/10)*10+(pg.nodes.length%5)*20} },
-  add:function(tipo,extra){ var l=this.livre(); extra=extra||{}; if(tipo==='proc') extra.modelo=this.pm||'mctrl4k'; var n=novoNode(tipo,l.x,l.y,extra)
-    if(tipo==='custom'){ var e=prompt('Entradas (ex.: HDMI 2, SDI 1):','HDMI 1'), s=prompt('Saídas (ex.: HDMI 2, RJ45 4):','HDMI 1'); n.ins=this.parsePortas(e); n.outs=this.parsePortas(s) }
+  add:async function(tipo,extra){ var l=this.livre(); extra=extra||{}; if(tipo==='proc') extra.modelo=this.pm||'mctrl4k'; var n=novoNode(tipo,l.x,l.y,extra)
+    if(tipo==='custom'){ var e=(await uiPrompt('Entradas (ex.: HDMI 2, SDI 1):','HDMI 1')), s=(await uiPrompt('Saídas (ex.: HDMI 2, RJ45 4):','HDMI 1')); n.ins=this.parsePortas(e); n.outs=this.parsePortas(s) }
     pag().nodes.push(n); this.sel=n.id; Hist.commit(); this.atualizar() },
   parsePortas:function(t){ var o=[]; String(t||'').toUpperCase().split(',').forEach(function(x){ var m=/([A-Z0-9-]+)\s*(\d*)/.exec(x.trim()); if(!m) return; var tp=m[1].replace('USB-C','USBC'); if(!TIPOS[tp]) return; o=o.concat(portas(tp,+m[2]||1)) }); return o },
-  addLogo:function(){ var self=this, inp=$('#imgIn'); if(!confirm('OK = logo ILED · Cancelar = carregar uma imagem')){ inp.onchange=function(){ var f=inp.files[0]; inp.value=''; if(!f) return; var rd=new FileReader(); rd.onload=function(){ var im=new Image(); im.onload=function(){ var s=Math.min(1,500/Math.max(im.width,im.height)), c=document.createElement('canvas'); c.width=im.width*s; c.height=im.height*s; c.getContext('2d').drawImage(im,0,0,c.width,c.height); var l=self.livre(); pag().nodes.push(novoNode('logo',l.x,l.y,{img:c.toDataURL('image/png'),w:160,h:Math.round(160*c.height/c.width)+16})); Hist.commit(); self.atualizar() }; im.src=rd.result }; rd.readAsDataURL(f) }; inp.click(); return }
+  addLogo:async function(){ var self=this, inp=$('#imgIn'); if(!(await uiConfirm('OK = logo ILED · Cancelar = carregar uma imagem'))){ inp.onchange=function(){ var f=inp.files[0]; inp.value=''; if(!f) return; var rd=new FileReader(); rd.onload=function(){ var im=new Image(); im.onload=function(){ var s=Math.min(1,500/Math.max(im.width,im.height)), c=document.createElement('canvas'); c.width=im.width*s; c.height=im.height*s; c.getContext('2d').drawImage(im,0,0,c.width,c.height); var l=self.livre(); pag().nodes.push(novoNode('logo',l.x,l.y,{img:c.toDataURL('image/png'),w:160,h:Math.round(160*c.height/c.width)+16})); Hist.commit(); self.atualizar() }; im.src=rd.result }; rd.readAsDataURL(f) }; inp.click(); return }
     this.add('logo') },
   addPorta:function(saida){ var n=desNode(pag(),this.sel); if(!n) return; var t=$('#de_pt').value, l=saida?n.outs:n.ins; l.push({id:uid(),t:t,nome:t+' '+(l.filter(function(x){ return x.t===t }).length+1)}); Hist.commit(); this.atualizar() },
   remPorta:function(saida){ var pg=pag(), n=desNode(pg,this.sel); if(!n) return; var l=saida?n.outs:n.ins; if(!l.length) return; var p=l.pop(); pg.links=pg.links.filter(function(L){ return !((saida?L.de:L.para).n===n.id&&(saida?L.de:L.para).p===p.id) }); Hist.commit(); this.atualizar() },
   duplica:function(){ var pg=pag(), n=desNode(pg,this.sel); if(!n) return; var c=clone(n); c.id=uid(); c.x+=30; c.y+=30; c.ins.forEach(function(p){ p.id=uid() }); c.outs.forEach(function(p){ p.id=uid() }); pg.nodes.push(c); this.sel=c.id; Hist.commit(); this.atualizar() },
   apaga:function(){ var pg=pag(), id=this.sel; if(!id) return; pg.nodes=pg.nodes.filter(function(n){ return n.id!==id }); pg.links=pg.links.filter(function(L){ return L.id!==id&&L.de.n!==id&&L.para.n!==id }); this.sel=null; Hist.commit(); this.atualizar() },
-  limpar:function(){ if(!confirm('Apagar tudo desta página?')) return; var pg=pag(); pg.nodes=[]; pg.links=[]; this.sel=null; Hist.commit(); this.atualizar() },
+  limpar:async function(){ if(!(await uiConfirm('Apagar tudo desta página?'))) return; var pg=pag(); pg.nodes=[]; pg.links=[]; this.sel=null; Hist.commit(); this.atualizar() },
   toggleAnim:function(){ D().anim=!D().anim; Hist.commit(); this.atualizar() },
   pagina:function(i){ D().ativa=i; this.sel=null; this.atualizar() },
-  novaPag:function(){ var n=prompt('Nome da página:','PÁGINA '+(D().paginas.length+1)); if(!n) return; D().paginas.push({nome:n.toUpperCase(),nodes:[],links:[],view:{z:1,x:40,y:40}}); D().ativa=D().paginas.length-1; Hist.commit(); this.atualizar() },
-  renPag:function(i){ var n=prompt('Nome da página:',D().paginas[i].nome); if(!n) return; D().paginas[i].nome=n.toUpperCase(); Hist.commit(); this.atualizar() },
-  apagaPag:function(){ var d=D(); if(!confirm('Apagar a página "'+pag().nome+'"?')) return; d.paginas.splice(d.ativa,1); d.ativa=0; Hist.commit(); this.atualizar() },
+  novaPag:async function(){ var n=(await uiPrompt('Nome da página:','PÁGINA '+(D().paginas.length+1))); if(!n) return; D().paginas.push({nome:n.toUpperCase(),nodes:[],links:[],view:{z:1,x:40,y:40}}); D().ativa=D().paginas.length-1; Hist.commit(); this.atualizar() },
+  renPag:async function(i){ var n=(await uiPrompt('Nome da página:',D().paginas[i].nome)); if(!n) return; D().paginas[i].nome=n.toUpperCase(); Hist.commit(); this.atualizar() },
+  apagaPag:async function(){ var d=D(); if(!(await uiConfirm('Apagar a página "'+pag().nome+'"?'))) return; d.paginas.splice(d.ativa,1); d.ativa=0; Hist.commit(); this.atualizar() },
   // ---- integração com Conexão: processadoras e telas com os cabos RJ45 reais ----
   // junta blocos repetidos da MESMA processadora / MESMA tela (fica o que tem mais cabos; os cabos dos outros passam para ele)
   dedup:function(pg){ var grupos={}, tirou=0
@@ -3093,15 +3141,15 @@ var Des={sel:null,drag:null,off:0,raf:0,
     var yb=n.y; pg.nodes.forEach(function(o){ if(o.x<n.x+nodeW(n)&&o.x+nodeW(o)>n.x) yb=Math.max(yb,o.y+nodeH(o)) })
     var nn=novoNode('tela',n.x,yb+40,{ref:ti,mostraImg:!!n.mostraImg}); pg.nodes.push(nn)
     var r=this.resyncTelas(pg); this.sel=nn.id; ajustaCanvas(); Hist.commit(); this.atualizar(); App.status(); this.avisoClone(r,t) },
-  viraClone:function(){ var pg=pag(), n=desNode(pg,this.sel); if(!n||n.tipo!=='tela') return; var s=$('#de_clsrc'); if(!s) return
-    var src=+s.value, T=P.telas[n.ref]; if(!confirm('"'+T.nome+'" vai virar clone de "'+P.telas[src].nome+'": mesma posição no canvas, mesmo gabinete, tamanho e mapeamento. Continuar?')) return
+  viraClone:async function(){ var pg=pag(), n=desNode(pg,this.sel); if(!n||n.tipo!=='tela') return; var s=$('#de_clsrc'); if(!s) return
+    var src=+s.value, T=P.telas[n.ref]; if(!(await uiConfirm('"'+T.nome+'" vai virar clone de "'+P.telas[src].nome+'": mesma posição no canvas, mesmo gabinete, tamanho e mapeamento. Continuar?'))) return
     if(!clonaTela(n.ref,src)){ toast('Não foi possível clonar',false); return }
     var r=this.resyncTelas(pg); ajustaCanvas(); Hist.commit(); this.atualizar(); App.status(); this.avisoClone(r,T) },
   desfazClone:function(){ var pg=pag(), n=desNode(pg,this.sel); if(!n||n.tipo!=='tela') return; var T=P.telas[n.ref]; if(!T||!T.clone) return
     var F=telaFonte(T); delete T.clone; if(F){ T.x=F.x+F.cols*(F.gab.resW||128) } // sai de cima da origem, ao lado dela no canvas
     var r=this.resyncTelas(pg); ajustaCanvas(); Hist.commit(); this.atualizar(); App.status(); toast(T.nome+' deixou de ser clone'+(r.falta?' · faltam '+r.falta+' porta(s)':'')) },
   liga:function(pg,A,ai,B,bi){ if(!A||!B||!A.outs[ai]||!B.ins[bi]) return; pg.links.push({id:uid(),de:{n:A.id,p:A.outs[ai].id},para:{n:B.id,p:B.ins[bi].id},t:A.outs[ai].t}) },
-  preset:function(q){ var pg=pag(); if(pg.nodes.length&&!confirm('Substituir o desenho desta página pelo preset?')) return; pg.nodes=[]; pg.links=[]
+  preset:async function(q){ var pg=pag(); if(pg.nodes.length&&!(await uiConfirm('Substituir o desenho desta página pelo preset?'))) return; pg.nodes=[]; pg.links=[]
     var procs, s, sw, m
     if(q==='basico'){ s=novoNode('notebook',40,40); pg.nodes.push(s); procs=this.doProjeto({x:330,silencio:true}); if(procs[0]) this.liga(pg,s,0,procs[0],0) }
     else if(q==='shows'){ s=novoNode('server',40,40); var c1=novoNode('camera',40,240); sw=novoNode('switcher',300,40); m=novoNode('monitor',300,330); pg.nodes.push(s,c1,sw,m)
@@ -3112,9 +3160,9 @@ var Des={sel:null,drag:null,off:0,raf:0,
     this.sel=null; Hist.commit(); this.atualizar(); setTimeout(function(){ Des.centra() },30) },
   miniConexao:function(){ try{ var W=P.canvas.w, H=P.canvas.h, s=Math.min(1,600/Math.max(W,H)), c=document.createElement('canvas'); c.width=Math.max(2,Math.round(W*s)); c.height=Math.max(2,Math.round(H*s)); var x=c.getContext('2d'); x.scale(s,s); desenhaMapaCompleto(x,{camada:'sig'}); return c.toDataURL('image/png') }catch(e){ return '' } },
   meus:function(){ try{ return JSON.parse(localStorage.getItem('iledgrid_despre')||'[]') }catch(e){ return [] } },
-  salvaPreset:function(){ var n=prompt('Nome do preset:','MEU PRESET'); if(!n) return; var L=this.meus(), pg=clone(pag()); L.push({nome:n.toUpperCase(),nodes:pg.nodes,links:pg.links}); try{ localStorage.setItem('iledgrid_despre',JSON.stringify(L)); toast('Preset salvo') }catch(e){ toast('Sem espaço para o preset',false) } this.atualizar() },
-  usaMeu:function(i){ var p=this.meus()[i]; if(!p) return; var pg=pag(); if(pg.nodes.length&&!confirm('Substituir o desenho desta página?')) return; pg.nodes=clone(p.nodes); pg.links=clone(p.links); Hist.commit(); this.atualizar(); setTimeout(function(){ Des.centra() },30) },
-  apagaMeu:function(i){ var L=this.meus(); if(!confirm('Apagar o preset "'+L[i].nome+'"?')) return; L.splice(i,1); localStorage.setItem('iledgrid_despre',JSON.stringify(L)); this.atualizar() },
+  salvaPreset:async function(){ var n=(await uiPrompt('Nome do preset:','MEU PRESET')); if(!n) return; var L=this.meus(), pg=clone(pag()); L.push({nome:n.toUpperCase(),nodes:pg.nodes,links:pg.links}); try{ localStorage.setItem('iledgrid_despre',JSON.stringify(L)); toast('Preset salvo') }catch(e){ toast('Sem espaço para o preset',false) } this.atualizar() },
+  usaMeu:async function(i){ var p=this.meus()[i]; if(!p) return; var pg=pag(); if(pg.nodes.length&&!(await uiConfirm('Substituir o desenho desta página?'))) return; pg.nodes=clone(p.nodes); pg.links=clone(p.links); Hist.commit(); this.atualizar(); setTimeout(function(){ Des.centra() },30) },
+  apagaMeu:async function(i){ var L=this.meus(); if(!(await uiConfirm('Apagar o preset "'+L[i].nome+'"?'))) return; L.splice(i,1); localStorage.setItem('iledgrid_despre',JSON.stringify(L)); this.atualizar() },
   verificar:function(){ var pg=pag(), prob=[], usadosIn={}, usadosOut={}
     pg.links.forEach(function(L){ usadosIn[L.para.n+'|'+L.para.p]=1; usadosOut[L.de.n+'|'+L.de.p]=1 })
     pg.nodes.forEach(function(n){ if(n.tipo==='nota'||n.tipo==='logo') return
@@ -3526,10 +3574,10 @@ var Palco={r:null,ok:false,raf:0,_tx:{},_trasTx:{},orb:{th:-0.5,ph:1.15,d:22,tx:
     if(!UI.reguaA3){ UI.reguaA3=P3; this.sujo=true; return } this.pc().medidas.push({a:UI.reguaA3,b:P3}); UI.reguaA3=null; App.muda(); this.atualizar() },
   // ---- notas / textos 3D (presos num ponto, com linha de chamada; acompanham a câmera e saem nos prints) ----
   notaModo:function(){ UI.p3add=UI.p3add==='nota'?null:'nota'; UI.regua=false; var b=$('#pa_rg'); if(b) b.classList.remove('on'); var nb=$('#pa_nt'); if(nb) nb.classList.toggle('on',UI.p3add==='nota'); toast(UI.p3add?'Clique no ponto do 3D que a nota vai indicar (Esc cancela)':'Nota cancelada') },
-  notaNova:function(pt){ UI.p3add=null; var nb=$('#pa_nt'); if(nb) nb.classList.remove('on'); if(!pt){ toast('Clique em cima do palco, de uma tela ou do chão',false); return }
-    var t=prompt('Texto da nota:',''); if(!t) return; var L=this.pc().notas; L.push({id:uid(),txt:String(t).toUpperCase().slice(0,80),x:Math.round(pt.x*100)/100,y:Math.round(pt.y*100)/100,z:Math.round(pt.z*100)/100,h:1.2})
+  notaNova:async function(pt){ UI.p3add=null; var nb=$('#pa_nt'); if(nb) nb.classList.remove('on'); if(!pt){ toast('Clique em cima do palco, de uma tela ou do chão',false); return }
+    var t=(await uiPrompt('Texto da nota:','')); if(!t) return; var L=this.pc().notas; L.push({id:uid(),txt:String(t).toUpperCase().slice(0,80),x:Math.round(pt.x*100)/100,y:Math.round(pt.y*100)/100,z:Math.round(pt.z*100)/100,h:1.2})
     UI.p3sel={tipo:'nota',i:L.length-1}; App.muda(); this.atualizar() },
-  notaEdita:function(i){ var N=this.pc().notas[i]; if(!N) return; var t=prompt('Texto da nota:',N.txt); if(t==null) return; N.txt=String(t).toUpperCase().slice(0,80); App.muda(); this.atualizar() },
+  notaEdita:async function(i){ var N=this.pc().notas[i]; if(!N) return; var t=(await uiPrompt('Texto da nota:',N.txt)); if(t==null) return; N.txt=String(t).toUpperCase().slice(0,80); App.muda(); this.atualizar() },
   notaApaga:function(i){ this.pc().notas.splice(i,1); UI.p3sel=null; App.muda(); this.atualizar() },
   notaDrag:function(e,i){ if(e.button!==0) return; e.stopPropagation(); e.preventDefault(); var N=this.pc().notas[i]; if(!N) return; this.menu(false); this._drag={mode:'nota',i:i,x:e.clientX,y:e.clientY,n0:clone(N),hit0:this.raioPlano(e,N.y),b:0} },
   // ---- camada por cima do 3D: rótulos, controles ⊕⊖ e prévia da régua ----
@@ -3617,11 +3665,11 @@ var Palco={r:null,ok:false,raf:0,_tx:{},_trasTx:{},orb:{th:-0.5,ph:1.15,d:22,tx:
   camsBarra:function(){ var b=document.getElementById('pa_cams'); if(!b) return; var L=this.pc().cams||[]
     b.innerHTML=L.map(function(c,i){ return '<span style="display:inline-flex"><button class="btn sm" onclick="Palco.camVai('+i+')" title="Ir para esta câmera">📷 '+esc(c.nome)+'</button><button class="btn sm" onclick="Palco.camPrint('+i+')" title="Print (PNG) desta câmera" style="padding-left:6px;padding-right:6px">⬇</button></span>' }).join('')+
       '<button class="btn sm" onclick="Palco.camNova()" title="Guarda o ângulo atual como câmera de print">+ CÂMERA</button>'+(L.length>1?'<button class="btn sm" onclick="Palco.camPrintTodas()" title="Um PNG por câmera">⬇ PRINT DE TODAS</button>':'') },
-  camNova:function(){ var L=this.pc().cams; if(L.length>=8){ toast('Máximo de 8 câmeras',false); return } var n=prompt('Nome da câmera:','CÂMERA '+(L.length+1)); if(!n) return
+  camNova:async function(){ var L=this.pc().cams; if(L.length>=8){ toast('Máximo de 8 câmeras',false); return } var n=(await uiPrompt('Nome da câmera:','CÂMERA '+(L.length+1))); if(!n) return
     L.push({nome:String(n).toUpperCase().slice(0,20),orb:clone(this.orb)}); Hist.commit(); this.camsBarra(); toast('Câmera "'+L[L.length-1].nome+'" guardada') },
   camVai:function(i){ var c=(this.pc().cams||[])[i]; if(!c) return; this.orb=clone(c.orb); this.cameraPos() },
-  camApaga:function(i){ var L=this.pc().cams; if(!L[i]||!confirm('Apagar a câmera "'+L[i].nome+'"?')) return; L.splice(i,1); Hist.commit(); this.camsBarra(); this.menu(false) },
-  camRenomeia:function(i){ var L=this.pc().cams; if(!L[i]) return; var n=prompt('Nome da câmera:',L[i].nome); if(!n) return; L[i].nome=String(n).toUpperCase().slice(0,20); Hist.commit(); this.camsBarra(); this.menu(false) },
+  camApaga:async function(i){ var L=this.pc().cams; if(!L[i]||!(await uiConfirm('Apagar a câmera "'+L[i].nome+'"?'))) return; L.splice(i,1); Hist.commit(); this.camsBarra(); this.menu(false) },
+  camRenomeia:async function(i){ var L=this.pc().cams; if(!L[i]) return; var n=(await uiPrompt('Nome da câmera:',L[i].nome)); if(!n) return; L[i].nome=String(n).toUpperCase().slice(0,20); Hist.commit(); this.camsBarra(); this.menu(false) },
   camPrint:function(i,cb){ var c=(this.pc().cams||[])[i]; if(!c||!this.ok){ if(!this.ok) toast('3D ainda não carregou',false); return } var o0=clone(this.orb), self=this
     this.orb=clone(c.orb); this.cameraPos()
     this.composto().toBlob(function(b){ baixar(b,'palco3d_'+arq(P.nome)+'_'+arq(c.nome)+'.png'); self.orb=o0; self.cameraPos(); if(cb) cb(); else toast('Print da câmera "'+c.nome+'" baixado') }) },
@@ -4468,12 +4516,12 @@ function pcpListaHTML(){ var L=pcpLib().slice().sort(function(a,b){ return Strin
 /* ---------------- ações ---------------- */
 window.__crud=window.__crud||{}
 __crud.pcpAba=function(a){ PCP.aba=a; var C=pcpCalc(PCP); var box=document.getElementById('pcp_prev'); if(box&&C&&!C.erro){ box.innerHTML=pcpPreview(C,pcpTema(PCP.pdf.tema)); var bs=document.querySelectorAll('.pcp-tabs button'); for(var i=0;i<bs.length;i++){ bs[i].className=(pcpTabs()[i][0]===a)?'on':'' } } else viewPCP() }
-__crud.pcpNovoProj=function(){ if(PCP.nome&&!confirm('Começar um projeto CP novo? Salve na biblioteca antes, se quiser guardar este.')) return; P.pcp=pcpNovo(); PCP=P.pcp; Hist.commit(); viewPCP() }
+__crud.pcpNovoProj=async function(){ if(PCP.nome&&!(await uiConfirm('Começar um projeto CP novo? Salve na biblioteca antes, se quiser guardar este.'))) return; P.pcp=pcpNovo(); PCP=P.pcp; Hist.commit(); viewPCP() }
 __crud.pcpAbrir=function(id){ var p=pcpLib().filter(function(x){ return String(x.id)===String(id) })[0]; if(!p){ toast('Projeto não encontrado',false); return }
   var d=JSON.parse(JSON.stringify(p.dados||{})), b=pcpNovo(); var N=Object.assign(b,d); N.est=Object.assign(pcpNovo().est,d.est||{}); N.pdf=Object.assign(pcpNovo().pdf,d.pdf||{}); N.id=p.id; N.nome=p.nome||N.nome
   P.pcp=N; PCP=N; Hist.commit(); viewPCP(); toast('Projeto "'+(p.nome||'')+'" aberto') }
-__crud.pcpExcluir=function(id){ var L=pcpLib(), p=L.filter(function(x){ return String(x.id)===String(id) })[0]; if(!p) return
-  if(!confirm('Tirar o projeto CP "'+(p.nome||'')+'" da biblioteca?')) return
+__crud.pcpExcluir=async function(id){ var L=pcpLib(), p=L.filter(function(x){ return String(x.id)===String(id) })[0]; if(!p) return
+  if(!(await uiConfirm('Tirar o projeto CP "'+(p.nome||'')+'" da biblioteca?'))) return
   L=L.filter(function(x){ return x!==p }); try{ localStorage.setItem('iledgrid_pcp',JSON.stringify(L)) }catch(e){}
   if(String(PCP.id)===String(id)) PCP.id=null; toast('Projeto tirado da biblioteca'); viewPCP() }
 __crud.pcpSalvar=function(){
@@ -4866,7 +4914,7 @@ var Planta={
     App.muda(); this.refresca()
     toast('PLANTA: '+segs.length+' LINHAS · '+fmt(P.planta.w,1)+' × '+fmt(P.planta.h,1)+' M'+(r.cortou?' (DESENHO MUITO GRANDE: CORTADO)':'')+(DXF_UN[r.un]?'':' · UNIDADE ADIVINHADA — CONFIRA A MEDIDA'),true) },
   set:function(k,v){ var p=P.planta; if(!p) return; p[k]=(k==='no3d'||k==='noDes')?!!v:(k==='cor'?v:pm(v)); App.muda(true); this.refresca() },
-  tira:function(){ if(!confirm('Tirar a planta do projeto?')) return; P.planta=null; App.muda(); this.refresca() },
+  tira:async function(){ if(!(await uiConfirm('Tirar a planta do projeto?'))) return; P.planta=null; App.muda(); this.refresca() },
   refresca:function(){ try{ if(Palco.ok) Palco.cena() }catch(e){} try{ var M=App.mod(); if(M&&M.atualizar) M.atualizar() }catch(e){} },
   // pontos já em metros do palco (x, z): DXF +Y = fundo do palco (−Z)
   mapa:function(){ var p=P.planta, a=(+p.rot||0)*Math.PI/180, c=Math.cos(a), s=Math.sin(a), e=+p.esc||1, ox=+p.x||0, oz=+p.z||0
@@ -4953,7 +5001,7 @@ var EXEMPLOS=[
    p.telas[0].estrutura='stacking'; p.palco=Object.assign(p.palco,{w:12,d:8,h:0.8,truss:[{x:0,z:-2.6,y:5.5,comp:8,div:1,ang:0,rot:0,tipo:'linha',sec:'Q52',pes:true,mot:4}]}); return p }}
 ]
 var Exemplos={
-  abrir:function(i){ var E=EXEMPLOS[i]; if(!E) return; if(!confirm('Abrir o exemplo "'+E.nome+'"?\nO projeto atual será substituído (salve antes se precisar — CTRL+S).')) return
+  abrir:async function(i){ var E=EXEMPLOS[i]; if(!E) return; if(!(await uiConfirm('Abrir o exemplo "'+E.nome+'"?\nO projeto atual será substituído (salve antes se precisar — CTRL+S).'))) return
     var p; try{ p=E.monta() }catch(err){ toast('Não consegui montar o exemplo',false); return } p.nome=E.nome; p.cenas=[]; p.cenaAtiva=-1
     P=migra(p); try{ ajustaCanvas() }catch(e){} UI.sel=0; if(UI.cv) UI.cv.init=false; Hist.commit(); Store.grava(); App.render(true); Cenas.pinta(); toast('Exemplo aberto: '+E.nome) }
 }
