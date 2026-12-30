@@ -4087,7 +4087,7 @@ var PCP_MODELOS=['ABSEN CP1.8','ABSEN CP2.5']
 function pcpHoje(){ var d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0') }
 function pcpNovo(){ return {id:null,nome:'',cliente:'',local:'',projetista:(typeof SESSAO!=='undefined'&&SESSAO&&SESSAO.nome)||'',rev:'R0',data:pcpHoje(),
   modelo:'ABSEN CP2.5',entrada:'medida',larg:'5,76',alt:'2,40',cols:18,rows:5,wMod:'',alturaPiso:'',
-  proc:'',sigInicio:'esq',acVolt:220,acFase:'mono',acCabo:16,
+  proc:'',sigInicio:'esq',acVolt:220,acFase:'mono',acCabo:16,sigMax:'',acMax:'',
   est:{perfil:40,parede:1.2,folga:1,vaoMax:1.2,barra:6,passoFix:2,corte:3},
   pdf:{folha:'A3L',tema:'claro'},os_id:null,obs:'',aba:'painel'} }
 var PCP=pcpNovo()
@@ -4125,10 +4125,20 @@ function pcpCalc(P){
   C.px=C.resW*C.resH
   // ---- sinal: limite 650.000 px por porta; colunas inteiras sempre que possível, em serpentina
   var pxCab=m.res.w*m.res.h, cap=Math.max(1,Math.floor(650000/pxCab))
-  C.sig=pcpGrupos(cols,rows,cap,P.sigInicio,pxCab,'porta'); C.capPorta=cap; C.pxCab=pxCab
+  // quantidade por porta definida no projeto (opcional): nunca passa do limite físico de 650.000 px da porta
+  C.avisos=[]
+  var sigU=Math.round(pcpN(P.sigMax)), capSig=cap
+  if(sigU>0){ capSig=Math.min(sigU,cap); if(sigU>cap) C.avisos.push('SINAL: '+sigU+' gabinetes por porta passa do limite de 650.000 px da porta. Usado o máximo possível: '+cap+'.') }
+  C.sig=pcpGrupos(cols,rows,capSig,P.sigInicio,pxCab,'porta'); C.capPorta=capSig; C.capPortaMax=cap; C.sigManual=sigU>0; C.pxCab=pxCab
   // ---- energia
   var wMod=pcpN(P.wMod)>0?pcpN(P.wMod):m.maxW, V=+P.acVolt||220, tri=P.acFase==='tri', div=(tri?Math.sqrt(3):1)*0.9, A=+P.acCabo||16
-  var capEl=Math.max(1,Math.floor(0.8*A*V*div/wMod)), capAC=Math.max(1,Math.min(m.cabsPerAC||capEl,capEl))
+  var capEl=Math.max(1,Math.floor(0.8*A*V*div/wMod)), capACauto=Math.max(1,Math.min(m.cabsPerAC||capEl,capEl)), capAC=capACauto
+  // quantidade por circuito definida no projeto (opcional): nunca passa do que o cabo aguenta (80% de carga contínua)
+  var acU=Math.round(pcpN(P.acMax))
+  if(acU>0){ capAC=Math.min(acU,capEl)
+    if(acU>capEl) C.avisos.push('ENERGIA: '+acU+' gabinetes por circuito passa do que o cabo de '+A+' A aguenta ('+capEl+' gabinetes a '+pcpM(wMod,0)+' W, até 80% de carga contínua). Usado o máximo possível: '+capEl+'.')
+    if(m.cabsPerAC && capAC>m.cabsPerAC) C.avisos.push('ENERGIA: '+capAC+' gabinetes por circuito passa do limite do cabo de força em cadeia do gabinete ('+m.cabsPerAC+' gabinetes). Confira antes de montar.') }
+  C.acManual=acU>0; C.capACauto=capACauto
   C.ac=pcpGrupos(cols,rows,capAC,P.sigInicio,pxCab,'circuito')
   C.ac.grupos.forEach(function(g){ g.w=g.cells.length*wMod; g.amp=g.w/(V*div); g.pct=g.amp/A })
   C.wMod=wMod; C.wMax=n*wMod; C.wMed=Math.round(C.wMax*0.35); C.ampMax=C.wMax/(V*div); C.kva=C.wMax/0.9/1000
@@ -4447,6 +4457,9 @@ function viewPCP(){
     pcpCampo('Processadora / send card',pcpSel('pcp_proc',PCP.proc,[['','Automático (a menor que atende)']].concat(PROCESSADORAS.map(function(p){ return [p.id,p.nome+' · '+p.portas+' porta'+(p.portas>1?'s':'')] }))))+
     '<div class="pcp-g2">'+pcpCampo('Início do cabeamento',pcpSel('pcp_inicio',PCP.sigInicio,[['esq','Coluna da esquerda'],['dir','Coluna da direita']]))+pcpCampo('Tensão',pcpSel('pcp_volt',PCP.acVolt,[[127,'127 V'],[220,'220 V'],[380,'380 V']]))+'</div>'+
     '<div class="pcp-g2">'+pcpCampo('Ligação',pcpSel('pcp_fase',PCP.acFase,[['mono','Monofásico'],['tri','Trifásico']]))+pcpCampo('Cabo do circuito',pcpSel('pcp_cabo',PCP.acCabo,[[10,'10 A'],[16,'16 A'],[20,'20 A'],[32,'32 A']]))+'</div>'+
+    '<div class="pcp-g2">'+pcpCampo('Gabinetes por porta de sinal',pcpInp('pcp_sigmax',PCP.sigMax,'type="number" min="1" placeholder="AUTO'+(C&&!C.erro?' (MÁX. '+C.capPortaMax+')':'')+'"'))+
+      pcpCampo('Gabinetes por circuito AC',pcpInp('pcp_acmax',PCP.acMax,'type="number" min="1" placeholder="AUTO'+(C&&!C.erro?' ('+C.capACauto+')':'')+'"'))+'</div>'+
+    '<div class="mini" style="opacity:.75;margin:-4px 0 6px">EM BRANCO = AUTOMÁTICO (O MÁXIMO QUE CABE). DIGITE UM NÚMERO MENOR PARA DIVIDIR EM MAIS PORTAS / CIRCUITOS.</div>'+
     '<div class="sechead" style="margin-top:14px"><h3>Estrutura de metalon</h3></div>'+
     '<div class="pcp-g2">'+pcpCampo('Perfil (mm)',pcpSel('pcp_perfil',E.perfil,[[30,'30 × 30'],[40,'40 × 40'],[50,'50 × 50']]))+pcpCampo('Parede (mm)',pcpSel('pcp_parede',E.parede,[[0.9,'0,90 (#20)'],[1.2,'1,20 (#18)'],[1.5,'1,50 (#16)'],[2,'2,00 (#14)']]))+'</div>'+
     '<div class="pcp-g1" style="margin-bottom:8px">'+pcpCampo('Posição das travessas (ferro horizontal)',pcpSel('pcp_pos',E.posicao||'atras',[['atras','Atrás dos montantes (encostada na parede)'],['frente','Na frente dos montantes'],['faceada','Faceada (mesmo plano dos montantes)']]))+'</div>'+
@@ -4467,6 +4480,7 @@ function viewPCP(){
       '<div class="glass kpi"><div class="v num">'+C.resW+' × '+C.resH+'</div><div class="k">Resolução · '+C.sig.grupos.length+' porta'+(C.sig.grupos.length>1?'s':'')+' de sinal</div></div>'+
       '<div class="glass kpi"><div class="v num">'+fmt(Math.round(C.wMax))+' W</div><div class="k">Consumo máximo · '+C.ac.grupos.length+' circuito'+(C.ac.grupos.length>1?'s':'')+' de '+C.cabo+' A</div></div>'+
       '<div class="glass kpi"><div class="v num">'+E2.bars.length+' barras</div><div class="k">Metalon '+PCP.est.perfil+'×'+PCP.est.perfil+' · '+pcpM(E2.metros,1)+' m · '+pcpM(E2.peso,0)+' kg</div></div></div>'+
+      (C.avisos&&C.avisos.length?'<div class="warn" style="margin-bottom:12px;border-color:#ff5c6c;color:#ff8f9a">'+C.avisos.map(pcpEsc).join('<br>')+'</div>':'')+
       (C.ajustou?'<div class="warn" style="margin-bottom:12px">A medida pedida não fecha em gabinetes inteiros de '+pcpM(C.mw)+' × '+pcpM(C.mh)+' m. O projeto usa <b>'+pcpM(C.W)+' × '+pcpM(C.H)+' m</b>.</div>':'')+
       (C.procFalta?'<div class="warn" style="margin-bottom:12px">'+pcpEsc(C.proc.nome)+' tem '+C.proc.portas+' porta(s) e o painel precisa de '+C.sig.grupos.length+'. Sugestão: '+pcpEsc(C.procSug?C.procSug.nome:'processadora maior')+'.</div>':'')+
       '<section class="glass sec"><div class="sechead"><h3>Projeto técnico</h3><div class="sp"></div><div class="pcp-tabs">'+pcpTabs().map(function(t){ return '<button type="button" class="'+((PCP.aba||'painel')===t[0]?'on':'')+'" onclick="__crud.pcpAba(\''+t[0]+'\')">'+t[1]+'</button>' }).join('')+'</div></div>'+
@@ -4500,6 +4514,7 @@ function pcpWire(){
   var num=function(id,fn){ var e=document.getElementById(id); if(e) e.oninput=function(){ fn(e.value); pcpRedesenha(id) } }
   num('pcp_larg',function(v){ PCP.larg=v }); num('pcp_alt',function(v){ PCP.alt=v }); num('pcp_cols',function(v){ PCP.cols=v }); num('pcp_rows',function(v){ PCP.rows=v })
   num('pcp_wmod',function(v){ PCP.wMod=v }); num('pcp_piso',function(v){ PCP.alturaPiso=v })
+  num('pcp_sigmax',function(v){ PCP.sigMax=v }); num('pcp_acmax',function(v){ PCP.acMax=v })
   num('pcp_folga',function(v){ PCP.est.folga=v }); num('pcp_vao',function(v){ PCP.est.vaoMax=v }); num('pcp_barra',function(v){ PCP.est.barra=v })
 }
 // redesenha a tela mantendo o foco e o cursor no campo que está sendo digitado
@@ -4579,11 +4594,11 @@ __crud.pcpPDF=function(){
   var sg=C.sig.grupos
   pag('Cabeamento de sinal','<div class="dw dws">'+pcpSvgMapa(C,T,'sinal')+'</div>'+
     '<table class="tw tb tbs"><tr><th>Porta</th><th>Colunas</th><th class="r">Gabinetes</th><th class="r">Pixels</th><th class="r">Carga</th></tr>'+sg.map(function(x){ return '<tr><td><i class="pt" style="background:'+pcpCor(x.i)+'"></i>P'+(x.i+1)+'</td><td>'+pcpFaixaPortas(x)+'</td><td class="r">'+x.cells.length+'</td><td class="r">'+fmt(x.px)+'</td><td class="r">'+Math.round(x.pct*100)+'%</td></tr>' }).join('')+'</table>',
-    'Limite de 650.000 px por porta ('+C.capPorta+' gabinetes '+C.m.label.replace('Absen ','')+'). '+sg.length+' porta(s) · '+(C.proc?pcpEsc(C.proc.nome)+' ('+C.proc.portas+' portas)':'')+(C.procFalta?' <b class="acc">— portas insuficientes</b>':'')+'. Ligação em serpentina, começando pela coluna da '+(PCP.sigInicio==='dir'?'direita':'esquerda')+' (vista frontal).')
+    (C.sigManual?'Até '+C.capPorta+' gabinetes por porta (definido no projeto; limite de 650.000 px = '+C.capPortaMax+'). ':'Limite de 650.000 px por porta ('+C.capPorta+' gabinetes '+C.m.label.replace('Absen ','')+'). ')+sg.length+' porta(s) · '+(C.proc?pcpEsc(C.proc.nome)+' ('+C.proc.portas+' portas)':'')+(C.procFalta?' <b class="acc">— portas insuficientes</b>':'')+'. Ligação em serpentina, começando pela coluna da '+(PCP.sigInicio==='dir'?'direita':'esquerda')+' (vista frontal).')
   var ag=C.ac.grupos
   pag('Distribuição de energia','<div class="dw dws">'+pcpSvgMapa(C,T,'ac')+'</div>'+
     '<table class="tw tb tbs"><tr><th>Circuito</th><th>Colunas</th><th class="r">Gabinetes</th><th class="r">Potência</th><th class="r">Corrente</th><th class="r">do cabo</th></tr>'+ag.map(function(x){ return '<tr><td><i class="pt" style="background:'+pcpCor(x.i)+'"></i>C'+(x.i+1)+'</td><td>'+pcpFaixaPortas(x)+'</td><td class="r">'+x.cells.length+'</td><td class="r">'+fmt(Math.round(x.w))+' W</td><td class="r">'+pcpM(x.amp,1)+' A</td><td class="r">'+Math.round(x.pct*100)+'%</td></tr>' }).join('')+'</table>',
-    C.V+' V '+(C.tri?'trifásico':'monofásico')+' · cabo de '+C.cabo+' A (até 80% de carga contínua) · até '+C.capAC+' gabinetes por circuito'+(C.capAC===C.limCadeia?' (limite do cabo de força em cadeia)':'')+' · '+pcpM(C.wMod,0)+' W por gabinete · total '+fmt(Math.round(C.wMax))+' W máx, '+fmt(C.wMed)+' W médio · '+pcpM(C.ampMax,1)+' A'+(C.tri?' por fase':'')+' · '+pcpM(C.kva,1)+' kVA')
+    C.V+' V '+(C.tri?'trifásico':'monofásico')+' · cabo de '+C.cabo+' A (até 80% de carga contínua) · até '+C.capAC+' gabinetes por circuito'+(C.acManual?' (definido no projeto)':(C.capAC===C.limCadeia?' (limite do cabo de força em cadeia)':''))+' · '+pcpM(C.wMod,0)+' W por gabinete · total '+fmt(Math.round(C.wMax))+' W máx, '+fmt(C.wMed)+' W médio · '+pcpM(C.ampMax,1)+' A'+(C.tri?' por fase':'')+' · '+pcpM(C.kva,1)+' kVA')
   pag('Montagem e conferência',
     '<div class="two" style="flex:none"><div><table class="tw">'+band('Sequência de montagem')+
       kn('1','Marcar na parede a linha de base e o prumo das pontas. Largura da estrutura '+pcpM(C.W)+' m.')+
